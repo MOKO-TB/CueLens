@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 外层极简圆角取景器框（严格位于 28..80 安全区内） -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M37,29 L71,29 A8,8 0 0,1 79,37 L79,71 A8,8 0 0,1 71,79 L37,79 A8,8 0 0,1 29,71 L29,37 A8,8 0 0,1 37,29 Z"
+        android:strokeWidth="4.6"
+        android:strokeColor="#111318"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+
+    <!-- 中心利落几何播放/剪辑符号 -->
+    <path
+        android:fillColor="#111318"
+        android:pathData="M46.5,42.5 L65.5,54 L46.5,65.5 Z" />
+
+    <!-- 右上角 REC 录制红点 -->
+    <path
+        android:fillColor="#FF3B30"
+        android:pathData="M68,36.5 A4.2,4.2 0 1,0 68,44.9 A4.2,4.2 0 1,0 68,36.5 Z" />
+</vector>

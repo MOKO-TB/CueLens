@@ -1,0 +1,10 @@
+# 桌面端评测 / 量化 / 黄金数据导出（系统 Python 3.12，本机实测版本）
+numpy>=2.0
+pillow>=10
+onnxruntime>=1.20        # 本机实测 1.32.0（CPUExecutionProvider）
+onnx>=1.17               # 本机实测 1.19.0 / 1.24.0；quantize_onnx.py --mode static-qdq 与 version_converter 需要
+tokenizers>=0.20         # 本机实测（HuggingFace tokenizers，读取 tokenizer.json）
+psutil>=5.9              # 评测脚本内存记录
+
+# 导出环境（仅 export_onnx.py 需要；本机实测 conda 环境 yolo：Python 3.11.15 + torch 2.13.0+cu130 + torchvision 0.28.0+cu130）
+# 另需 apple/ml-mobileclip 源码与 timm / open-clip-torch，见 README「导出环境」一节；不要求 GPU（本机用 CPU 导出）。

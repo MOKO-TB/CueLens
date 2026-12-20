@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "modelFamily": "MobileCLIP-S0",
+  "modelId": "mobileclip_s0_visionfp32_textint8_v1",
+  "displayName": "MobileCLIP-S0（视觉 FP32 + 文本动态 INT8，512 维）",
+  "engineTag": "MobileCLIP-S0 · 512维（端侧嵌入）",
+  "fallbackTag": "Edge24D 低层视觉特征（MobileCLIP 未启用，回退）",
+  "dimension": 512,
+  "imageSize": 256,
+  "contextLength": 77,
+  "files": {
+    "vision": {
+      "file": "vision_fp32.onnx",
+      "sha256": "833f13c0c1c2c8ca19b4b10f1ad4c6c8bacf84fbb945720662aec4cac256b022",
+      "bytes": 45559645
+    },
+    "text": {
+      "file": "text_int8.onnx",
+      "sha256": "b311898b8530dcfb8ab1329e1debe909ef76d8f8fed9b2122b9664b9aac1659e",
+      "bytes": 42870947
+    },
+    "tokenizer": {
+      "file": "tokenizer.json",
+      "sha256": "72ed5c96db5729294468543e4bc75fce14ca63f58e37300290189ba1c1e52b85",
+      "bytes": 2224081
+    }
+  },
+  "scoring": {
+    "cosFloor": 0.12,
+    "cosCeil": 0.34,
+    "semanticWeight": 0.85
+  },
+  "license": "Apple Machine Learning Research Model License (apple-amlr)；tokenizer.json 来自 Xenova/mobileclip_s0（随附 Apple 宽松软件许可文本，不改变上游权重许可）",
+  "usageRestriction": "仅限非商业科学研究与学术开发（Research Purposes）；不得用于商业产品或服务。再分发须附协议副本、署名并披露修改；本仓库默认不随 APK 分发权重。",
+  "notes": "视觉编码器为官方权重导出的 FP32（45.5MB）；文本编码器为官方导出后动态 INT8（向 MatMul/Conv/Gather 量化，42.9MB）。端侧需注入 MobileClipModelRunner（例如 ONNX Runtime Android）后才会启用；否则自动回退 24 维低层特征 + 关键词/标签。中文查询效果弱，建议英文查询或中→英映射。"
+}
+

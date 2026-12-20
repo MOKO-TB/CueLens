@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "kind": "edge-narrative-model-catalog",
+  "note": "可选端侧叙事小模型元数据模板（仅文档/复用参考，不随 APK 分发；Android 端下载/导入后在应用私有目录写入本地 manifest.json）",
+  "promptVersion": "edge-narrative-v1",
+  "protocolVersion": "edge-narrative-v1",
+  "runtimeIntegratedInApk": false,
+  "desktopRuntime": "llama.cpp b13526（win-cpu-x64，CPU 4 线程，仅桌面实测）",
+  "models": [
+    {
+      "id": "qwen2.5-0.5b-instruct-q4_k_m",
+      "displayName": "Qwen2.5-0.5B-Instruct · Q4_K_M（推荐）",
+      "fileName": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+      "bytes": 491400032,
+      "sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+      "parameters": "0.49B",
+      "quantization": "GGUF Q4_K_M",
+      "license": "Apache-2.0",
+      "upstream": "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+      "downloadUrls": [
+        "https://modelscope.cn/models/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/master/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+        "https://hf-mirror.com/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+        "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
+      ],
+      "minFreeRamMb": 1536,
+      "minStorageMb": 562,
+      "desktopMeasured": {
+        "threads": 4,
+        "contextTokens": 2048,
+        "peakWorkingSetMiB": [548.1, 560.0],
+        "wallLatencyMsRange": [9699.6, 13992.5],
+        "evalTokensPerSecRange": [40.6, 51.8],
+        "protocolValid": "0/6（raw 0/3，json_schema 0/3；均被校验器拒绝并回退规则）"
+      }
+    },
+    {
+      "id": "qwen2.5-1.5b-instruct-q4_k_m",
+      "displayName": "Qwen2.5-1.5B-Instruct · Q4_K_M（表达更完整）",
+      "fileName": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+      "bytes": 1117320736,
+      "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+      "parameters": "1.54B",
+      "quantization": "GGUF Q4_K_M",
+      "license": "Apache-2.0",
+      "upstream": "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+      "downloadUrls": [
+        "https://modelscope.cn/models/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/master/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        "https://hf-mirror.com/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/qwen2.5-1.5b-instruct-q4_k_m.gguf"
+      ],
+      "minFreeRamMb": 3072,
+      "minStorageMb": 1070,
+      "desktopMeasured": {
+        "threads": 4,
+        "contextTokens": 2048,
+        "peakWorkingSetMiB": [1740.3, 1759.8],
+        "wallLatencyMsRange": [23139.8, 31968.4],
+        "evalTokensPerSecRange": [15.7, 22.2],
+        "protocolValid": "6/6（raw 3/3，json_schema 3/3）"
+      }
+    }
+  ]
+}

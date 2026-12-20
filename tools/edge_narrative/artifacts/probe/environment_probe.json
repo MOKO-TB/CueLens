@@ -1,0 +1,188 @@
+{
+  "generatedAt": "2026-12-20T13:15:05+0800",
+  "machine": {
+    "platform": "Windows-11-10.0.26100-SP0",
+    "processor": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+    "python": "3.12.10",
+    "cpuLogical": 32,
+    "totalRamGb": 31.2,
+    "gpu": "未用于本次实测（CPU only，-ngl 0 默认）"
+  },
+  "network": [
+    {
+      "url": "https://huggingface.co",
+      "ok": false,
+      "error": "<urlopen error timed out>",
+      "ms": 12068
+    },
+    {
+      "url": "https://hf-mirror.com",
+      "ok": true,
+      "status": 200,
+      "ms": 540
+    },
+    {
+      "url": "https://modelscope.cn",
+      "ok": true,
+      "status": 200,
+      "ms": 1789
+    },
+    {
+      "url": "https://github.com",
+      "ok": true,
+      "status": 200,
+      "ms": 327
+    },
+    {
+      "url": "https://pypi.org/simple/",
+      "ok": true,
+      "status": 200,
+      "ms": 195
+    },
+    {
+      "url": "https://repo1.maven.org/maven2/",
+      "ok": true,
+      "status": 200,
+      "ms": 529
+    }
+  ],
+  "licenseProbe": [
+    {
+      "repo": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+      "id": "Qwen/Qwen2.5-0.5B-Instruct-GGUF",
+      "sha": "9217f5db79a29953eb74d5343926648285ec7e67",
+      "license": "apache-2.0",
+      "downloads": 877611,
+      "ggufFiles": [
+        "qwen2.5-0.5b-instruct-fp16.gguf",
+        "qwen2.5-0.5b-instruct-q2_k.gguf",
+        "qwen2.5-0.5b-instruct-q3_k_m.gguf",
+        "qwen2.5-0.5b-instruct-q4_0.gguf",
+        "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+        "qwen2.5-0.5b-instruct-q5_0.gguf",
+        "qwen2.5-0.5b-instruct-q5_k_m.gguf",
+        "qwen2.5-0.5b-instruct-q6_k.gguf",
+        "qwen2.5-0.5b-instruct-q8_0.gguf"
+      ],
+      "hasLicenseFile": true
+    },
+    {
+      "repo": "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+      "id": "Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+      "sha": "91cad51170dc346986eccefdc2dd33a9da36ead9",
+      "license": "apache-2.0",
+      "downloads": 1299105,
+      "ggufFiles": [
+        "qwen2.5-1.5b-instruct-fp16.gguf",
+        "qwen2.5-1.5b-instruct-q2_k.gguf",
+        "qwen2.5-1.5b-instruct-q3_k_m.gguf",
+        "qwen2.5-1.5b-instruct-q4_0.gguf",
+        "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        "qwen2.5-1.5b-instruct-q5_0.gguf",
+        "qwen2.5-1.5b-instruct-q5_k_m.gguf",
+        "qwen2.5-1.5b-instruct-q6_k.gguf",
+        "qwen2.5-1.5b-instruct-q8_0.gguf"
+      ],
+      "hasLicenseFile": true
+    },
+    {
+      "repo": "Qwen/Qwen3-0.6B-GGUF",
+      "id": "Qwen/Qwen3-0.6B-GGUF",
+      "sha": "23749fefcc72300e3a2ad315e1317431b06b590a",
+      "license": "apache-2.0",
+      "downloads": 295182,
+      "ggufFiles": [
+        "Qwen3-0.6B-Q8_0.gguf"
+      ],
+      "hasLicenseFile": true
+    },
+    {
+      "repo": "HuggingFaceTB/SmolLM2-360M-Instruct-GGUF",
+      "id": "HuggingFaceTB/SmolLM2-360M-Instruct-GGUF",
+      "sha": "593b5a2e04c8f3e4ee880263f93e0bd2901ad47f",
+      "license": "apache-2.0",
+      "downloads": 21472,
+      "ggufFiles": [
+        "smollm2-360m-instruct-q8_0.gguf"
+      ],
+      "hasLicenseFile": false
+    },
+    {
+      "repo": "HuggingFaceTB/SmolLM2-1.7B-Instruct-GGUF",
+      "id": "HuggingFaceTB/SmolLM2-1.7B-Instruct-GGUF",
+      "sha": "2d4a76a30b4af41ecd395c35725ac11688d4cfe4",
+      "license": "apache-2.0",
+      "downloads": 23026,
+      "ggufFiles": [
+        "smollm2-1.7b-instruct-q4_k_m.gguf"
+      ],
+      "hasLicenseFile": false
+    },
+    {
+      "repo": "bartowski/Llama-3.2-1B-Instruct-GGUF",
+      "id": "bartowski/Llama-3.2-1B-Instruct-GGUF",
+      "sha": "067b946cf014b7c697f3654f621d577a3e3afd1c",
+      "license": "llama3.2",
+      "downloads": 177064,
+      "ggufFiles": [
+        "Llama-3.2-1B-Instruct-IQ3_M.gguf",
+        "Llama-3.2-1B-Instruct-IQ4_XS.gguf",
+        "Llama-3.2-1B-Instruct-Q3_K_L.gguf",
+        "Llama-3.2-1B-Instruct-Q3_K_XL.gguf",
+        "Llama-3.2-1B-Instruct-Q4_0.gguf",
+        "Llama-3.2-1B-Instruct-Q4_0_4_4.gguf",
+        "Llama-3.2-1B-Instruct-Q4_0_4_8.gguf",
+        "Llama-3.2-1B-Instruct-Q4_0_8_8.gguf",
+        "Llama-3.2-1B-Instruct-Q4_K_L.gguf",
+        "Llama-3.2-1B-Instruct-Q4_K_M.gguf",
+        "Llama-3.2-1B-Instruct-Q4_K_S.gguf",
+        "Llama-3.2-1B-Instruct-Q5_K_L.gguf"
+      ],
+      "hasLicenseFile": false
+    }
+  ],
+  "androidToolchain": {
+    "sdkPathFound": true,
+    "ndkInstalled": false,
+    "cmakeInstalled": false,
+    "adbDevices": "List of devices attached\nemulator-5554\tdevice",
+    "systemImages": [
+      "android-35",
+      "android-37.2-beta3"
+    ],
+    "ndkOrCmake": "未安装（无法本地编译 llama.cpp JNI）",
+    "appLibs": [
+      "sherpa-onnx-2.0.4.aar"
+    ],
+    "gradleLlmRelatedGroups": [
+      "org.tensorflow"
+    ],
+    "gradleTensorflowEntries": [
+      "tensorflow-lite-metadata\\0.1.0-rc2"
+    ],
+    "note": "Gradle 离线缓存（modules-2）无 onnxruntime-android / llama.cpp AAR / MediaPipe LLM Inference 等文本生成运行时；org.tensorflow 仅有 tensorflow-lite-metadata 传递依赖；app/libs 仅有 sherpa-onnx-2.0.4.aar（语音 AAR）"
+  },
+  "downloadedModels": {
+    "source": "ModelScope 官方仓库（实测约 6–10MB/s；hf-mirror 约 0.5MB/s；huggingface.co 直连超时）",
+    "files": [
+      {
+        "file": "qwen2.5-0.5b-instruct-q4_k_m.gguf",
+        "bytes": 491400032,
+        "sha256": "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db",
+        "license": "Apache-2.0"
+      },
+      {
+        "file": "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+        "bytes": 1117320736,
+        "sha256": "6a1a2eb6d15622bf3c96857206351ba97e1af16c30d7a74ee38970e434e9407e",
+        "license": "Apache-2.0"
+      }
+    ],
+    "note": "SHA-256 为本地下载后实际计算，0.5B 与 hf-mirror HEAD 返回的 X-Linked-Etag 一致"
+  },
+  "desktopRuntime": {
+    "runner": "llama.cpp b13526 官方 win-cpu-x64 预编译包（27,726,376 B，SHA-256 143ba3c139075cff930f65b2a8a042e4fdfbb1494df7d594e785d2d8a5477be2，经 gh-proxy 镜像分片下载）",
+    "cli": "llama-completion.exe -no-cnv（ChatML 手动模板）",
+    "androidPrebuilt": "GitHub 发布仅有 android-arm64 CLI 可执行包（非 AAR/JNI 库）；模拟器为 x86_64，无法运行 arm64 预编译二进制"
+  }
+}

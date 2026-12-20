@@ -1,0 +1,106 @@
+{
+  "schema": 1,
+  "modelFamily": "CueLens EdgeVision CNN（自研，PyTorch → ONNX opset 17 → 静态 QDQ INT8）",
+  "modelVersion": "1.0.0",
+  "displayName": "自研端侧景别/美学轻量 CNN（48×48，INT8）",
+  "engineTag": "EdgeONNX-CNN v1.0.0 (自研景别/美学·INT8·端侧)",
+  "fallbackTag": "EdgeINT8-MLP + FaceGuard（自研 ONNX 未启用，回退）",
+  "input": {
+    "name": "input",
+    "shape": [
+      1,
+      3,
+      48,
+      48
+    ],
+    "layout": "NCHW",
+    "normalization": "RGB/255",
+    "resize": "bilinear half-pixel center (align_corners=False)"
+  },
+  "shot": {
+    "file": "shot_scale_int8.onnx",
+    "sha256": "ed1f0f6a9ef2f032436dec1d07e7a6f07e1134f72611a6e938fe2630059c2a62",
+    "bytes": 30910,
+    "output": "probs",
+    "outputs": [
+      "logits",
+      "probs"
+    ],
+    "classes": [
+      "WIDE",
+      "MEDIUM",
+      "CLOSE_UP"
+    ],
+    "params": 19107,
+    "quantization": "QDQ static INT8 (weights Int8 per-channel, activations UInt8, MinMax)",
+    "metrics": {
+      "oofAccuracy": 0.546,
+      "oofMacroF1": 0.5473,
+      "accuracyCi95": [
+        0.5111,
+        0.5786
+      ],
+      "n": 859,
+      "protocol": "5-fold stratified group CV by film, OOF, INT8 ONNX via onnxruntime",
+      "baselineExistingHandweightMlpAccuracy": 0.3364,
+      "baselineExistingHeuristicRuleAccuracy": 0.3458,
+      "baselineHandcraftedMlpAccuracy": 0.5413
+    }
+  },
+  "aesthetics": {
+    "file": "aesthetics_int8.onnx",
+    "sha256": "15a5afab5313a1be735f3ada8a7152583319c7e7010eacd5f3d9eb885b26a54d",
+    "bytes": 30988,
+    "output": "score01",
+    "outputs": [
+      "score01"
+    ],
+    "scale": 100,
+    "params": 19009,
+    "quantization": "QDQ static INT8 (weights Int8 per-channel, activations UInt8, MinMax)",
+    "metrics": {
+      "testMae": 0.1471,
+      "testRmse": 0.18,
+      "testSrocc": 0.4667,
+      "testPlcc": 0.4831,
+      "n": 1000,
+      "protocol": "AADB official revised test split (imgListTestNewRegression), INT8 ONNX via onnxruntime",
+      "baselineHandcrafted24MlpTestMae": 0.1473,
+      "baselineHandcrafted24MlpTestSrocc": 0.4573,
+      "baselineExistingHeuristicSemanticTestMae": 0.2296,
+      "baselineExistingHeuristicSemanticTestSrocc": 0.2346
+    }
+  },
+  "trainingData": {
+    "shotScale": {
+      "dataset": "szymonrucinski/types-of-film-shots",
+      "revision": "c8bc68c41c39ab5f4d42c31329900439d752da3a",
+      "sourceUrl": "https://huggingface.co/datasets/szymonrucinski/types-of-film-shots/resolve/c8bc68c41c39ab5f4d42c31329900439d752da3a/data/test-00000-of-00001.parquet",
+      "license": "CC-BY-4.0",
+      "attribution": "\"What a Shot!\" by Szymon Ruciński (CC-BY-4.0), film frames from film-grab.com",
+      "rowsUsed": 859,
+      "films": 37,
+      "sourceFileSha256": "90c3c5d1bacf34377819725c6ffe9b3b988a7e6b079a982a4de9f8846c6d39a4"
+    },
+    "aesthetics": {
+      "dataset": "AADB (Photo Aesthetics Ranking Network with Attributes and Content Adaptation, Kong et al., ECCV 2016)",
+      "mirror": "Iceclear/AADB",
+      "revision": "45ac60de914a783545a0d956aadacbb5bfc36990",
+      "sourceUrl": "https://huggingface.co/datasets/Iceclear/AADB/resolve/45ac60de914a783545a0d956aadacbb5bfc36990/AADB.zip",
+      "upstreamRepo": "https://github.com/aimerykong/deepImageAestheticsAnalysis",
+      "mirrorDeclaredLicense": "apache-2.0 (HF 镜像卡片声明)",
+      "upstreamTerms": "Flickr Creative Commons images; dataset for research purpose only; patent US20170294010A1 discourages commercial use",
+      "usageRestriction": "research / non-commercial only",
+      "splitCounts": {
+        "test": 1000,
+        "train": 8458,
+        "val": 373
+      },
+      "sourceFileSha256": "d4fbf021d37c96c251d61e478421f23851773100b12728d2238cc9f3c4c78f7f"
+    }
+  },
+  "license": "景别模型权重（源自 “What a Shot!” CC-BY-4.0，需署名 Szymon Ruciński）；美学模型权重（源自 AADB，仅限研究 / 非商业用途）",
+  "usageRestriction": "美学模型：仅限研究与非商业用途（AADB 上游条款：research purpose only；专利 US20170294010A1 不鼓励商业使用）；商用前请替换为自有授权数据重训或禁用美学模型。景别模型：CC-BY-4.0，需保留署名。",
+  "trainedInThisEnvironment": true,
+  "notes": "本模型在本离线环境真实训练、量化并评测；指标为真实小样本结果（景别 5 折 OOF、美学 AADB 官方修订测试集），未在实体手机做耗时实测。端侧由纯 Kotlin OnnxMiniRuntime 执行 QDQ 算子子集；资产缺失/校验失败/推理异常自动回退现有 EdgeINT8-MLP + 启发式，并在 UI 如实标注来源与版本。"
+}

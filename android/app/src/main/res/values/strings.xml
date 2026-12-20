@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CueLens 随拍场记</string>
+
+    <string name="widget_description">快速开启电影专业拍摄、OpenFilm AI 剪辑工作台与语义相册；支持 2×2 / 4×2 / 4×3 自适应</string>
+    <string name="widget_description_progress">圆环展示分镜覆盖进度与下一镜缺口，一键锁定槽位补拍；支持 2×2 / 4×2 / 4×3 自适应</string>
+    <string name="widget_description_checklist">待补拍缺口与口述/画面事实核对状态，可只看补拍或只看事实；支持 2×2 / 4×2 / 4×3 自适应</string>
+    <string name="widget_description_story">自动章节、真实口述/字幕金句摘录与最近成片，一键进入章节或成片回执；支持 2×2 / 4×2 / 4×3 自适应</string>
+    <string name="widget_description_insights">本机遥测与评测摘要：带宽节省、端侧时延 P50、评测样本，一键打开遥测或评测面板；支持 2×2 / 4×2 / 4×3 自适应</string>
+
+    <string name="widget_label_quick">CueLens 随拍工作台</string>
+    <string name="widget_label_progress">CueLens 项目进度</string>
+    <string name="widget_label_checklist">CueLens 待补拍与事实</string>
+    <string name="widget_label_story">CueLens 章节金句</string>
+    <string name="widget_label_insights">CueLens 遥测评测</string>
+    <string name="widget_config_label">配置 CueLens 小组件</string>
+</resources>

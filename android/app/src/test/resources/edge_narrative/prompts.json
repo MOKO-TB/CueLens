@@ -1,0 +1,350 @@
+{
+  "promptVersion": "edge-narrative-v1",
+  "protocolVersion": "edge-narrative-v1",
+  "systemPrompt": "你是 CueLens 的端侧短视频叙事规划助手。请根据输入的素材元数据与真实口述场记，为离线剪辑输出叙事方案、分镜、口播要点与字幕文案。\n只输出一个严格 JSON 对象：不要 Markdown 代码块、不要注释、不要解释或多余文字。\n规则：\n1. storyboard 必须按建议的叙事顺序覆盖输入中的每个 clipId 恰好一次；clipId 只能取输入给出的值。\n2. 严禁编造输入中未出现的价格、数字、店名、地点或评价；subtitle 与 voiceoverPoints 只能改写素材中的真实口述、字幕草稿与项目意图，信息不足时用不含数字的概括表达。\n3. subtitle 是该镜头的字幕文案：有口述的镜头必须基于口述或字幕草稿改写为一句 6-24 个字；无口述镜头可写不虚构事实的画面描述，没有把握时直接写空字符串 \"\"（不要写「无」「暂无」）；不含换行、引号、话题标签或表情。\n4. voiceoverPoints 是 2-5 条口播要点，每条 6-24 个字，用自己的话按叙事顺序概括要讲的内容，不要整句照抄口述原文；不足 2 条时结合项目意图补足，不要重复。\n5. role 用 2-4 个字标注该镜头的叙事角色，如：开场、环境、细节、口播、亮点、过渡、收尾；included=false 的镜头 role 写「备用」、purpose 写「本轮不保留」（不要写「无」）。\n6. shotType 只能是 WIDE、MEDIUM、CLOSE_UP、INTERACTION、TRANSITION、TALKING 之一；purpose 用 6-24 个字说明该镜头的叙事作用。\n7. included 表示是否保留该镜头：默认 true；只有「低质=是且口述=无」的镜头才可设为 false（至多 1 个），其余一律 true，且至少保留 1 个镜头。\n8. summary 用 10-40 个字概括整体叙事思路，不要照抄项目信息行。\n9. voiceoverPoints 必须放在顶层对象（与 summary、storyboard 同级），不要放进 storyboard 的元素里；每个 storyboard 元素只含 clipId、included、role、shotType、purpose、subtitle 六个字段。",
+  "jsonSchema": {
+    "type": "object",
+    "properties": {
+      "summary": {
+        "type": "string"
+      },
+      "storyboard": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 8,
+        "items": {
+          "type": "object",
+          "properties": {
+            "clipId": {
+              "type": "integer"
+            },
+            "included": {
+              "type": "boolean"
+            },
+            "role": {
+              "type": "string"
+            },
+            "shotType": {
+              "type": "string",
+              "enum": [
+                "WIDE",
+                "MEDIUM",
+                "CLOSE_UP",
+                "INTERACTION",
+                "TRANSITION",
+                "TALKING"
+              ]
+            },
+            "purpose": {
+              "type": "string"
+            },
+            "subtitle": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "clipId",
+            "included",
+            "role",
+            "shotType",
+            "purpose",
+            "subtitle"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "voiceoverPoints": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 5,
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "summary",
+      "storyboard",
+      "voiceoverPoints"
+    ],
+    "additionalProperties": false
+  },
+  "cases": [
+    {
+      "caseId": "demo_cafe_guide",
+      "title": "街角咖啡探店",
+      "userIntent": "用 5 个镜头记录一次虚构的街角咖啡探店，体验离线编排、事实核对与导出。",
+      "style": "GUIDE",
+      "bgm": "CAFE_LOFI",
+      "bgmLabel": "探店 Lo-Fi",
+      "targetDurationSec": 20,
+      "editInstruction": "全套智能精剪与字幕包装",
+      "clips": [
+        {
+          "clipId": 1,
+          "order": 1,
+          "shotType": "WIDE",
+          "durationMs": 4000,
+          "qualityScore": 88,
+          "lowQuality": false,
+          "voiceNote": "",
+          "subtitleDraft": "",
+          "locationHint": "虚构街角咖啡小店",
+          "sharpnessScore": 76,
+          "exposureScore": 91,
+          "stabilityScore": 100
+        },
+        {
+          "clipId": 2,
+          "order": 2,
+          "shotType": "TRANSITION",
+          "durationMs": 4000,
+          "qualityScore": 84,
+          "lowQuality": false,
+          "voiceNote": "",
+          "subtitleDraft": "",
+          "locationHint": "",
+          "sharpnessScore": 72,
+          "exposureScore": 87,
+          "stabilityScore": 96
+        },
+        {
+          "clipId": 3,
+          "order": 3,
+          "shotType": "MEDIUM",
+          "durationMs": 4000,
+          "qualityScore": 84,
+          "lowQuality": false,
+          "voiceNote": "桌面是暖色灯光，座位很安静。",
+          "subtitleDraft": "桌面是暖色灯光，座位很安静。",
+          "locationHint": "",
+          "sharpnessScore": 72,
+          "exposureScore": 87,
+          "stabilityScore": 96
+        },
+        {
+          "clipId": 4,
+          "order": 4,
+          "shotType": "CLOSE_UP",
+          "durationMs": 4000,
+          "qualityScore": 81,
+          "lowQuality": false,
+          "voiceNote": "咖啡拉花轮廓清楚，杯垫是米白色。",
+          "subtitleDraft": "咖啡拉花轮廓清楚，杯垫是米白色。",
+          "locationHint": "",
+          "sharpnessScore": 69,
+          "exposureScore": 84,
+          "stabilityScore": 93
+        },
+        {
+          "clipId": 5,
+          "order": 5,
+          "shotType": "TALKING",
+          "durationMs": 4000,
+          "qualityScore": 79,
+          "lowQuality": false,
+          "voiceNote": "这杯拿铁18元，奶泡比较细，窗边光线很舒服。",
+          "subtitleDraft": "这杯拿铁18元，奶泡比较细，窗边光线很舒服。",
+          "locationHint": "",
+          "sharpnessScore": 67,
+          "exposureScore": 82,
+          "stabilityScore": 91
+        }
+      ],
+      "facts": [
+        {
+          "category": "PLACE",
+          "categoryLabel": "地点/店名",
+          "value": "虚构街角咖啡小店",
+          "clipId": 1
+        },
+        {
+          "category": "PRICE",
+          "categoryLabel": "价格/花费",
+          "value": "18元",
+          "clipId": 5
+        }
+      ],
+      "excludedByInstruction": [],
+      "userPrompt": "【项目】标题：街角咖啡探店｜意图：用 5 个镜头记录一次虚构的街角咖啡探店，体验离线编排、事实核对与导出。｜风格：种草攻略（GUIDE：节奏利落，突出门头、特写与价格/地点真实信息）｜目标时长：20秒｜配乐：探店 Lo-Fi\n【本轮指令】全套智能精剪与字幕包装\n【素材】（共 5 段，按拍摄顺序；“无”表示未提供）\n- clipId=1｜序=1｜景别=WIDE（远景/环境）｜时长=4000ms｜画质=88｜低质=否｜地点=虚构街角咖啡小店｜口述=无｜字幕草稿=无\n- clipId=2｜序=2｜景别=TRANSITION（转场镜头）｜时长=4000ms｜画质=84｜低质=否｜地点=无｜口述=无｜字幕草稿=无\n- clipId=3｜序=3｜景别=MEDIUM（中景/主体）｜时长=4000ms｜画质=84｜低质=否｜地点=无｜口述=桌面是暖色灯光，座位很安静。｜字幕草稿=桌面是暖色灯光，座位很安静。\n- clipId=4｜序=4｜景别=CLOSE_UP（特写/细节）｜时长=4000ms｜画质=81｜低质=否｜地点=无｜口述=咖啡拉花轮廓清楚，杯垫是米白色。｜字幕草稿=咖啡拉花轮廓清楚，杯垫是米白色。\n- clipId=5｜序=5｜景别=TALKING（现场口述）｜时长=4000ms｜画质=79｜低质=否｜地点=无｜口述=这杯拿铁18元，奶泡比较细，窗边光线很舒服。｜字幕草稿=这杯拿铁18元，奶泡比较细，窗边光线很舒服。\n【已抽取事实】地点/店名 虚构街角咖啡小店（clipId=1）；价格/花费 18元（clipId=5）\n【输出格式】只输出一个 JSON 对象，顶层字段为 summary（10-40 字字符串）、storyboard（数组，每段一个元素，含 clipId 整数、included 布尔（默认 true）、role 2-4 字字符串、shotType 六选一枚举、purpose 6-24 字字符串、subtitle 6-24 字字符串（无口述可留空 \"\"））、voiceoverPoints（2-5 条 6-24 字字符串的数组）。不要输出 Markdown、解释或占位符。\n请直接输出最终 JSON："
+    },
+    {
+      "caseId": "campus_diary",
+      "title": "社团招新演出",
+      "userIntent": "记录校园音乐社团招新演出的高光与幕后准备，做成情绪日记。",
+      "style": "DIARY",
+      "bgm": "CITY_CHILL",
+      "bgmLabel": "城市 Chill",
+      "targetDurationSec": 0,
+      "editInstruction": "全套智能精剪与字幕包装",
+      "clips": [
+        {
+          "clipId": 11,
+          "order": 1,
+          "shotType": "WIDE",
+          "durationMs": 5200,
+          "qualityScore": 90,
+          "lowQuality": false,
+          "voiceNote": "操场边的舞台刚搭好，灯光还没亮。",
+          "subtitleDraft": "操场边的舞台刚搭好，灯光还没亮。",
+          "locationHint": "学校操场",
+          "sharpnessScore": 78,
+          "exposureScore": 96,
+          "stabilityScore": 100
+        },
+        {
+          "clipId": 12,
+          "order": 2,
+          "shotType": "MEDIUM",
+          "durationMs": 4800,
+          "qualityScore": 83,
+          "lowQuality": false,
+          "voiceNote": "大家在后排调音，鼓手一直试节拍。",
+          "subtitleDraft": "大家在后排调音，鼓手一直试节拍。",
+          "locationHint": "",
+          "sharpnessScore": 71,
+          "exposureScore": 86,
+          "stabilityScore": 95
+        },
+        {
+          "clipId": 13,
+          "order": 3,
+          "shotType": "CLOSE_UP",
+          "durationMs": 3600,
+          "qualityScore": 35,
+          "lowQuality": true,
+          "voiceNote": "",
+          "subtitleDraft": "",
+          "locationHint": "",
+          "sharpnessScore": 23,
+          "exposureScore": 38,
+          "stabilityScore": 47
+        },
+        {
+          "clipId": 14,
+          "order": 4,
+          "shotType": "TALKING",
+          "durationMs": 5600,
+          "qualityScore": 82,
+          "lowQuality": false,
+          "voiceNote": "正式开场那一刻有点紧张，但听到台下合唱就放松了。",
+          "subtitleDraft": "正式开场那一刻有点紧张，但听到台下合唱就放松了。",
+          "locationHint": "",
+          "sharpnessScore": 70,
+          "exposureScore": 85,
+          "stabilityScore": 94
+        }
+      ],
+      "facts": [
+        {
+          "category": "PLACE",
+          "categoryLabel": "地点/店名",
+          "value": "学校操场",
+          "clipId": 11
+        }
+      ],
+      "excludedByInstruction": [],
+      "userPrompt": "【项目】标题：社团招新演出｜意图：记录校园音乐社团招新演出的高光与幕后准备，做成情绪日记。｜风格：情绪日记（DIARY：舒缓沉浸，优先高曝光稳定画面与个人内心感受）｜目标时长：自动｜配乐：城市 Chill\n【本轮指令】全套智能精剪与字幕包装\n【素材】（共 4 段，按拍摄顺序；“无”表示未提供）\n- clipId=11｜序=1｜景别=WIDE（远景/环境）｜时长=5200ms｜画质=90｜低质=否｜地点=学校操场｜口述=操场边的舞台刚搭好，灯光还没亮。｜字幕草稿=操场边的舞台刚搭好，灯光还没亮。\n- clipId=12｜序=2｜景别=MEDIUM（中景/主体）｜时长=4800ms｜画质=83｜低质=否｜地点=无｜口述=大家在后排调音，鼓手一直试节拍。｜字幕草稿=大家在后排调音，鼓手一直试节拍。\n- clipId=13｜序=3｜景别=CLOSE_UP（特写/细节）｜时长=3600ms｜画质=35｜低质=是｜地点=无｜口述=无｜字幕草稿=无\n- clipId=14｜序=4｜景别=TALKING（现场口述）｜时长=5600ms｜画质=82｜低质=否｜地点=无｜口述=正式开场那一刻有点紧张，但听到台下合唱就放松了。｜字幕草稿=正式开场那一刻有点紧张，但听到台下合唱就放松了。\n【已抽取事实】地点/店名 学校操场（clipId=11）\n【输出格式】只输出一个 JSON 对象，顶层字段为 summary（10-40 字字符串）、storyboard（数组，每段一个元素，含 clipId 整数、included 布尔（默认 true）、role 2-4 字字符串、shotType 六选一枚举、purpose 6-24 字字符串、subtitle 6-24 字字符串（无口述可留空 \"\"））、voiceoverPoints（2-5 条 6-24 字字符串的数组）。不要输出 Markdown、解释或占位符。\n请直接输出最终 JSON："
+    },
+    {
+      "caseId": "travel_humor",
+      "title": "周末古镇暴走",
+      "userIntent": "用吐槽口吻记录周末古镇一日游，突出人多和意外惊喜。",
+      "style": "HUMOR",
+      "bgm": "CAMPUS_UPBEAT",
+      "bgmLabel": "校园 Upbeat",
+      "targetDurationSec": 15,
+      "editInstruction": "压到15秒，保留口播吐槽，去掉第2段",
+      "clips": [
+        {
+          "clipId": 21,
+          "order": 1,
+          "shotType": "WIDE",
+          "durationMs": 4200,
+          "qualityScore": 86,
+          "lowQuality": false,
+          "voiceNote": "周末的古镇人山人海，刚进门就被挤着往前走。",
+          "subtitleDraft": "周末的古镇人山人海，刚进门就被挤着往前走。",
+          "locationHint": "青石古镇",
+          "sharpnessScore": 74,
+          "exposureScore": 89,
+          "stabilityScore": 98
+        },
+        {
+          "clipId": 22,
+          "order": 2,
+          "shotType": "TRANSITION",
+          "durationMs": 3000,
+          "qualityScore": 82,
+          "lowQuality": false,
+          "voiceNote": "",
+          "subtitleDraft": "",
+          "locationHint": "",
+          "sharpnessScore": 70,
+          "exposureScore": 85,
+          "stabilityScore": 94
+        },
+        {
+          "clipId": 23,
+          "order": 3,
+          "shotType": "CLOSE_UP",
+          "durationMs": 3600,
+          "qualityScore": 80,
+          "lowQuality": false,
+          "voiceNote": "这碗糖水12元，料给得很足，甜度刚刚好。",
+          "subtitleDraft": "这碗糖水12元，料给得很足，甜度刚刚好。",
+          "locationHint": "",
+          "sharpnessScore": 68,
+          "exposureScore": 83,
+          "stabilityScore": 92
+        },
+        {
+          "clipId": 24,
+          "order": 4,
+          "shotType": "INTERACTION",
+          "durationMs": 4000,
+          "qualityScore": 78,
+          "lowQuality": false,
+          "voiceNote": "朋友非要和门口的石狮子合影，结果排队排了十分钟。",
+          "subtitleDraft": "朋友非要和门口的石狮子合影，结果排队排了十分钟。",
+          "locationHint": "",
+          "sharpnessScore": 66,
+          "exposureScore": 81,
+          "stabilityScore": 90
+        },
+        {
+          "clipId": 25,
+          "order": 5,
+          "shotType": "TALKING",
+          "durationMs": 5000,
+          "qualityScore": 78,
+          "lowQuality": false,
+          "voiceNote": "总结一下：人多但糖水12元很值，下次工作日再来。",
+          "subtitleDraft": "总结一下：人多但糖水12元很值，下次工作日再来。",
+          "locationHint": "",
+          "sharpnessScore": 66,
+          "exposureScore": 81,
+          "stabilityScore": 90
+        }
+      ],
+      "facts": [
+        {
+          "category": "PLACE",
+          "categoryLabel": "地点/店名",
+          "value": "青石古镇",
+          "clipId": 21
+        },
+        {
+          "category": "PRICE",
+          "categoryLabel": "价格/花费",
+          "value": "12元",
+          "clipId": 23
+        }
+      ],
+      "excludedByInstruction": [
+        22
+      ],
+      "userPrompt": "【项目】标题：周末古镇暴走｜意图：用吐槽口吻记录周末古镇一日游，突出人多和意外惊喜。｜风格：搞笑吐槽（HUMOR：高能开场，优先保留真实吐槽与反转对比镜头）｜目标时长：15秒｜配乐：校园 Upbeat\n【本轮指令】压到15秒，保留口播吐槽，去掉第2段\n【素材】（共 5 段，按拍摄顺序；“无”表示未提供）\n- clipId=21｜序=1｜景别=WIDE（远景/环境）｜时长=4200ms｜画质=86｜低质=否｜地点=青石古镇｜口述=周末的古镇人山人海，刚进门就被挤着往前走。｜字幕草稿=周末的古镇人山人海，刚进门就被挤着往前走。\n- clipId=22｜序=2｜景别=TRANSITION（转场镜头）｜时长=3000ms｜画质=82｜低质=否｜地点=无｜口述=无｜字幕草稿=无\n- clipId=23｜序=3｜景别=CLOSE_UP（特写/细节）｜时长=3600ms｜画质=80｜低质=否｜地点=无｜口述=这碗糖水12元，料给得很足，甜度刚刚好。｜字幕草稿=这碗糖水12元，料给得很足，甜度刚刚好。\n- clipId=24｜序=4｜景别=INTERACTION（人物互动）｜时长=4000ms｜画质=78｜低质=否｜地点=无｜口述=朋友非要和门口的石狮子合影，结果排队排了十分钟。｜字幕草稿=朋友非要和门口的石狮子合影，结果排队排了十分钟。\n- clipId=25｜序=5｜景别=TALKING（现场口述）｜时长=5000ms｜画质=78｜低质=否｜地点=无｜口述=总结一下：人多但糖水12元很值，下次工作日再来。｜字幕草稿=总结一下：人多但糖水12元很值，下次工作日再来。\n【已抽取事实】地点/店名 青石古镇（clipId=21）；价格/花费 12元（clipId=23）\n【输出格式】只输出一个 JSON 对象，顶层字段为 summary（10-40 字字符串）、storyboard（数组，每段一个元素，含 clipId 整数、included 布尔（默认 true）、role 2-4 字字符串、shotType 六选一枚举、purpose 6-24 字字符串、subtitle 6-24 字字符串（无口述可留空 \"\"））、voiceoverPoints（2-5 条 6-24 字字符串的数组）。不要输出 Markdown、解释或占位符。\n请直接输出最终 JSON："
+    }
+  ]
+}

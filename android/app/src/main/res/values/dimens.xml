@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 11 及以下：固定 20dp 外圆角 + 12dp 内圆角；Android 12+ 在 values-v31 中改用系统小组件圆角。 -->
+    <dimen name="widget_corner_radius">20dp</dimen>
+    <dimen name="widget_inner_radius">12dp</dimen>
+    <dimen name="widget_button_radius">10dp</dimen>
+</resources>

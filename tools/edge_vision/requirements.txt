@@ -1,0 +1,17 @@
+# 本工程在离线环境实际验证过的依赖组合：
+#
+# [A] 训练 / ONNX 导出环境（需 torch；本机为 conda 环境 yolo：Python 3.11.15 + torch 2.13.0+cu130 + torchvision 0.28.0+cu130）
+#     pip install torch numpy pillow onnx
+#     运行：prepare_shot_scale.py 可在此环境或 [B] 运行；train_shot_scale.py / train_aesthetics.py 必须在 [A] 运行。
+# [B] 数据准备 / 量化 / 评测 / 资产导出环境（本机为 Python 3.12.10）
+#     pip install numpy pillow scipy onnx onnxruntime pyarrow
+#     运行：prepare_*.py、evaluate.py、export_app_assets.py、onnx_quantize.py。
+#
+# 主要版本（已验证）：
+#   torch==2.13.0+cu130, onnx==1.24.0, onnxruntime==1.32.0, numpy==2.5.3 (Py3.12) / 2.4.4 (Py3.11), pillow==13.0.0 / 12.2.0, pyarrow==26.0.1
+torch>=2.0
+numpy
+pillow
+pyarrow
+onnx>=1.16
+onnxruntime>=1.18

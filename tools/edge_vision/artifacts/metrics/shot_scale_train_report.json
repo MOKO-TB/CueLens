@@ -1,0 +1,445 @@
+{
+  "task": "shot_scale_3class",
+  "classes": [
+    "WIDE",
+    "MEDIUM",
+    "CLOSE_UP"
+  ],
+  "input": {
+    "shape": [
+      1,
+      3,
+      48,
+      48
+    ],
+    "layout": "NCHW",
+    "scale": "RGB/255",
+    "resize": "bilinear half-pixel center"
+  },
+  "protocol": {
+    "cv": "5-fold stratified group CV grouped by film",
+    "seed": 42,
+    "epochs": 140,
+    "class_weight": "sqrt",
+    "lr": 0.002,
+    "regularization": "dropout=0.2, weight_decay=1e-4, label_smoothing=0.05, mixup(alpha=0.4, p=0.5), weight EMA(0.995)",
+    "train_augmentation": "random crop 40..48→48 + horizontal flip + brightness/contrast jitter",
+    "final_model": "refit on all usable human-labeled frames with the same recipe",
+    "note": "OOF 指标来自 5 个折模型对各自留出折的预测；部署模型为全量重训，二者不共享权重。"
+  },
+  "data": {
+    "dataset_id": "szymonrucinski/types-of-film-shots",
+    "dataset_revision": "c8bc68c41c39ab5f4d42c31329900439d752da3a",
+    "source_url": "https://huggingface.co/datasets/szymonrucinski/types-of-film-shots/resolve/c8bc68c41c39ab5f4d42c31329900439d752da3a/data/test-00000-of-00001.parquet",
+    "license": "CC-BY-4.0",
+    "attribution": "\"What a Shot!\" by Szymon Ruciński (CC-BY-4.0), film frames from film-grab.com",
+    "source_file": "test-00000-of-00001.parquet",
+    "source_file_bytes": 138730644,
+    "source_file_sha256": "90c3c5d1bacf34377819725c6ffe9b3b988a7e6b079a982a4de9f8846c6d39a4",
+    "human_rows_total": 863,
+    "ambiguous_excluded": 4,
+    "usable_rows": 859,
+    "coarse_class_counts": {
+      "CLOSE_UP": 339,
+      "MEDIUM": 287,
+      "WIDE": 233
+    },
+    "fine_class_counts": {
+      "mediumCloseUp": 167,
+      "detail": 56,
+      "fullShot": 90,
+      "longShot": 126,
+      "closeUp": 116,
+      "extremeLongShot": 107,
+      "mediumShot": 197
+    },
+    "distinct_films": 37,
+    "preprocessing_note": "原始 PNG 逐字节保留（仅对非 RGB 图像转 RGB）；训练/评测时统一双线性缩放到 48x48。"
+  },
+  "cnn_oof": {
+    "n": 859,
+    "accuracy": 0.5518,
+    "macro_f1": 0.5528,
+    "cohen_kappa": 0.3266,
+    "per_class": {
+      "WIDE": {
+        "support": 233,
+        "precision": 0.5382,
+        "recall": 0.6052,
+        "f1": 0.5697
+      },
+      "MEDIUM": {
+        "support": 287,
+        "precision": 0.4735,
+        "recall": 0.5296,
+        "f1": 0.5
+      },
+      "CLOSE_UP": {
+        "support": 339,
+        "precision": 0.6558,
+        "recall": 0.5339,
+        "f1": 0.5886
+      }
+    },
+    "confusion_matrix": [
+      [
+        141,
+        62,
+        30
+      ],
+      [
+        70,
+        152,
+        65
+      ],
+      [
+        51,
+        107,
+        181
+      ]
+    ],
+    "labels": [
+      "WIDE",
+      "MEDIUM",
+      "CLOSE_UP"
+    ],
+    "accuracy_ci95": [
+      0.5169,
+      0.5844
+    ],
+    "fold_accuracy_mean": 0.5513,
+    "fold_accuracy_std": 0.046
+  },
+  "baseline_existing_handweight_mlp": {
+    "n": 859,
+    "accuracy": 0.3364,
+    "macro_f1": 0.3094,
+    "cohen_kappa": 0.0205,
+    "per_class": {
+      "WIDE": {
+        "support": 233,
+        "precision": 0.2264,
+        "recall": 0.2575,
+        "f1": 0.241
+      },
+      "MEDIUM": {
+        "support": 287,
+        "precision": 0.3706,
+        "recall": 0.6237,
+        "f1": 0.4649
+      },
+      "CLOSE_UP": {
+        "support": 339,
+        "precision": 0.4505,
+        "recall": 0.1475,
+        "f1": 0.2222
+      }
+    },
+    "confusion_matrix": [
+      [
+        60,
+        133,
+        40
+      ],
+      [
+        87,
+        179,
+        21
+      ],
+      [
+        118,
+        171,
+        50
+      ]
+    ],
+    "labels": [
+      "WIDE",
+      "MEDIUM",
+      "CLOSE_UP"
+    ]
+  },
+  "baseline_existing_heuristic_rule": {
+    "n": 859,
+    "accuracy": 0.3458,
+    "macro_f1": 0.3286,
+    "cohen_kappa": 0.0295,
+    "per_class": {
+      "WIDE": {
+        "support": 233,
+        "precision": 0.2264,
+        "recall": 0.2575,
+        "f1": 0.241
+      },
+      "MEDIUM": {
+        "support": 287,
+        "precision": 0.3807,
+        "recall": 0.5784,
+        "f1": 0.4592
+      },
+      "CLOSE_UP": {
+        "support": 339,
+        "precision": 0.4494,
+        "recall": 0.2094,
+        "f1": 0.2857
+      }
+    },
+    "confusion_matrix": [
+      [
+        60,
+        120,
+        53
+      ],
+      [
+        87,
+        166,
+        34
+      ],
+      [
+        118,
+        150,
+        71
+      ]
+    ],
+    "labels": [
+      "WIDE",
+      "MEDIUM",
+      "CLOSE_UP"
+    ]
+  },
+  "baseline_handcrafted_features_mlp": {
+    "n": 859,
+    "accuracy": 0.5413,
+    "macro_f1": 0.5362,
+    "cohen_kappa": 0.3016,
+    "per_class": {
+      "WIDE": {
+        "support": 233,
+        "precision": 0.5556,
+        "recall": 0.4936,
+        "f1": 0.5227
+      },
+      "MEDIUM": {
+        "support": 287,
+        "precision": 0.4593,
+        "recall": 0.4913,
+        "f1": 0.4747
+      },
+      "CLOSE_UP": {
+        "support": 339,
+        "precision": 0.6058,
+        "recall": 0.6165,
+        "f1": 0.6111
+      }
+    },
+    "confusion_matrix": [
+      [
+        115,
+        73,
+        45
+      ],
+      [
+        55,
+        141,
+        91
+      ],
+      [
+        37,
+        93,
+        209
+      ]
+    ],
+    "labels": [
+      "WIDE",
+      "MEDIUM",
+      "CLOSE_UP"
+    ]
+  },
+  "folds": [
+    {
+      "fold": 0,
+      "n_train": 677,
+      "n_val": 182,
+      "val_films": [
+        "10-cloverfield-lane",
+        "1917",
+        "1984",
+        "21-grams",
+        "300",
+        "a-bigger-splash",
+        "a-cock-and-bull-story",
+        "a-nightmare-on-elm-street-4-the-dream-master"
+      ],
+      "accuracy": 0.5879,
+      "macro_f1": 0.5909,
+      "confusion_matrix": [
+        [
+          36,
+          10,
+          3
+        ],
+        [
+          16,
+          31,
+          13
+        ],
+        [
+          8,
+          25,
+          40
+        ]
+      ],
+      "seconds": 36.7
+    },
+    {
+      "fold": 1,
+      "n_train": 696,
+      "n_val": 163,
+      "val_films": [
+        "12-angry-men",
+        "127-hours",
+        "13th",
+        "a-dangerous-method",
+        "a-nightmare-on-elm-street-3-dream-warriors",
+        "a-prairie-home-companion",
+        "across-the-universe"
+      ],
+      "accuracy": 0.4847,
+      "macro_f1": 0.4835,
+      "confusion_matrix": [
+        [
+          25,
+          7,
+          5
+        ],
+        [
+          18,
+          32,
+          10
+        ],
+        [
+          17,
+          27,
+          22
+        ]
+      ],
+      "seconds": 31.7
+    },
+    {
+      "fold": 2,
+      "n_train": 675,
+      "n_val": 184,
+      "val_films": [
+        "12-years-a-slave",
+        "24-hour-party-people",
+        "28-days-later",
+        "42nd-street",
+        "71-fragments-of-a-chronology-of-chance",
+        "a-beautiful-day-in-the-neighborhood",
+        "a-cure-for-wellness",
+        "a-nightmare-on-elm-street-5-the-dream-child"
+      ],
+      "accuracy": 0.538,
+      "macro_f1": 0.539,
+      "confusion_matrix": [
+        [
+          32,
+          15,
+          11
+        ],
+        [
+          11,
+          31,
+          19
+        ],
+        [
+          11,
+          18,
+          36
+        ]
+      ],
+      "seconds": 30.6
+    },
+    {
+      "fold": 3,
+      "n_train": 695,
+      "n_val": 164,
+      "val_films": [
+        "2046",
+        "20th-century-women",
+        "25th-hour",
+        "3-from-hell",
+        "45-years",
+        "500-days-of-summer",
+        "8-12"
+      ],
+      "accuracy": 0.6159,
+      "macro_f1": 0.6129,
+      "confusion_matrix": [
+        [
+          25,
+          16,
+          1
+        ],
+        [
+          9,
+          32,
+          10
+        ],
+        [
+          7,
+          20,
+          44
+        ]
+      ],
+      "seconds": 26.1
+    },
+    {
+      "fold": 4,
+      "n_train": 693,
+      "n_val": 166,
+      "val_films": [
+        "20000-days-on-earth",
+        "2001-a-space-odyssey",
+        "3-women",
+        "30-days-of-night",
+        "5-dolls-for-an-august-moon",
+        "a-date-for-mad-mary",
+        "a-pigeon-sat-on-a-branch-reflecting-on-existence"
+      ],
+      "accuracy": 0.5301,
+      "macro_f1": 0.5242,
+      "confusion_matrix": [
+        [
+          23,
+          14,
+          10
+        ],
+        [
+          16,
+          26,
+          13
+        ],
+        [
+          8,
+          17,
+          39
+        ]
+      ],
+      "seconds": 25.2
+    }
+  ],
+  "final_fit_accuracy_on_train": 0.5972,
+  "param_count": 19107,
+  "calibration": {
+    "file": "calib/shot_calib.npy",
+    "count": 300,
+    "source": "all usable frames, seed=43"
+  },
+  "fold_checkpoints": [
+    "models/shot_scale_fold0.pt",
+    "models/shot_scale_fold1.pt",
+    "models/shot_scale_fold2.pt",
+    "models/shot_scale_fold3.pt",
+    "models/shot_scale_fold4.pt"
+  ]
+}

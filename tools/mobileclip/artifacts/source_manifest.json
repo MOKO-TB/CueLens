@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "generatedBy": "tools/mobileclip/download_models.py",
+  "hfBase": "https://hf-mirror.com",
+  "models": {
+    "apple/MobileCLIP-S0": {
+      "revision": "71aa3e13dda93115871afbd017336535ba29886c",
+      "license": "apple-amlr (Apple Machine Learning Research Model License，仅限非商业科研/学术)",
+      "files": {
+        "apple_LICENSE.txt": {
+          "remote": "LICENSE",
+          "url": "https://hf-mirror.com/apple/MobileCLIP-S0/resolve/71aa3e13dda93115871afbd017336535ba29886c/LICENSE",
+          "bytes": 5820,
+          "sha256": "d8f5d9dfbdb60dc81b8f1720421699e7811070f0b46f6668f90253d5ac8c0b20"
+        },
+        "apple_config.json": {
+          "remote": "config.json",
+          "url": "https://hf-mirror.com/apple/MobileCLIP-S0/resolve/71aa3e13dda93115871afbd017336535ba29886c/config.json",
+          "bytes": 421,
+          "sha256": "b34a4607bb2bac1f096c05fe2f77b205a9c80a5c528690c9bbfcb6a3b7864d94"
+        },
+        "mobileclip_s0.pt": {
+          "remote": "mobileclip_s0.pt",
+          "url": "https://hf-mirror.com/apple/MobileCLIP-S0/resolve/71aa3e13dda93115871afbd017336535ba29886c/mobileclip_s0.pt",
+          "bytes": 215934653,
+          "sha256": "809b408eff74f8058843e86a1f92967097d42ba782450e85b8f4867b7f0ca0b7"
+        }
+      }
+    },
+    "Xenova/mobileclip_s0": {
+      "revision": "757d59c9c6870a76a4b0306f05f5061bca15c39f",
+      "license": "other（仓库内附 Apple 宽松软件许可文本；上游权重仍受 apple-amlr 约束）",
+      "files": {
+        "xenova_LICENSE.txt": {
+          "remote": "LICENSE",
+          "url": "https://hf-mirror.com/Xenova/mobileclip_s0/resolve/757d59c9c6870a76a4b0306f05f5061bca15c39f/LICENSE",
+          "bytes": 2671,
+          "sha256": "18e4e6b95d7272051fabdad125ba0467549c181ef20b7fa0eafbac3825471483"
+        },
+        "xenova_config.json": {
+          "remote": "config.json",
+          "url": "https://hf-mirror.com/Xenova/mobileclip_s0/resolve/757d59c9c6870a76a4b0306f05f5061bca15c39f/config.json",
+          "bytes": 344,
+          "sha256": "8e33c1f2634a33de3e38715f9809ef86742aacbe31c310c66fc2636755458d56"
+        },
+        "preprocessor_config.json": {
+          "remote": "preprocessor_config.json",
+          "url": "https://hf-mirror.com/Xenova/mobileclip_s0/resolve/757d59c9c6870a76a4b0306f05f5061bca15c39f/preprocessor_config.json",
+          "bytes": 382,
+          "sha256": "b031f09fbd69e22a605b6cc7433993249ee893b7fc1b79321f669cd015493dd4"
+        },
+        "tokenizer.json": {
+          "remote": "tokenizer.json",
+          "url": "https://hf-mirror.com/Xenova/mobileclip_s0/resolve/757d59c9c6870a76a4b0306f05f5061bca15c39f/tokenizer.json",
+          "bytes": 2224081,
+          "sha256": "72ed5c96db5729294468543e4bc75fce14ca63f58e37300290189ba1c1e52b85"
+        },
+        "tokenizer_config.json": {
+          "remote": "tokenizer_config.json",
+          "url": "https://hf-mirror.com/Xenova/mobileclip_s0/resolve/757d59c9c6870a76a4b0306f05f5061bca15c39f/tokenizer_config.json",
+          "bytes": 763,
+          "sha256": "a7d9d24f248071b792e4a3b56ab0539c2f40eec8da56d6fd91fb3a50058acebd"
+        },
+        "vision_model.onnx": {
+          "remote": "onnx/vision_model.onnx",
+          "url": "https://hf-mirror.com/Xenova/mobileclip_s0/resolve/757d59c9c6870a76a4b0306f05f5061bca15c39f/onnx/vision_model.onnx",
+          "bytes": 45543630,
+          "sha256": "17d3c037b1d488c10c50e09f6009ea5a198caef4e0e8f4ea5617b7cb2d067ac0"
+        },
+        "text_model_int8.onnx": {
+          "remote": "onnx/text_model_int8.onnx",
+          "url": "https://hf-mirror.com/Xenova/mobileclip_s0/resolve/757d59c9c6870a76a4b0306f05f5061bca15c39f/onnx/text_model_int8.onnx",
+          "bytes": 42799230,
+          "sha256": "fc8d87978623385c17a46331ffb9cb5ab7fe8b61c513c094602b85f08edd0a0b"
+        },
+        "text_model.onnx": {
+          "remote": "onnx/text_model.onnx",
+          "url": "https://hf-mirror.com/Xenova/mobileclip_s0/resolve/757d59c9c6870a76a4b0306f05f5061bca15c39f/onnx/text_model.onnx",
+          "bytes": 169807789,
+          "sha256": "f6e9bd5742bfc515889e901634d8a2ff2a57fab8564e4ad3760e800b1a51b77c"
+        },
+        "vision_model_int8.onnx": {
+          "remote": "onnx/vision_model_int8.onnx",
+          "url": "https://hf-mirror.com/Xenova/mobileclip_s0/resolve/757d59c9c6870a76a4b0306f05f5061bca15c39f/onnx/vision_model_int8.onnx",
+          "bytes": 11846808,
+          "sha256": "7a1b45f57fb9f3cde9d325759883e9451d7281336caeb9c576ae918e72080f0b"
+        }
+      }
+    }
+  },
+  "datasets": {
+    "doyu/imagenette-224_224_100_test": {
+      "revision": "cb10e30e1d614f3c9b3c05a2a8c819c056f33999",
+      "license": "未单独声明（Imagenette 源自 fast.ai ImageNette / ImageNet，仅用于本地小规模评测，不随仓库分发）",
+      "url": "https://hf-mirror.com/datasets/doyu/imagenette-224_224_100_test/resolve/main/imagenette_244_244_100_test.tgz",
+      "file": "imagenette_100_test.tgz",
+      "bytes": 15184715,
+      "sha256": "c17554c85042aca68ab203d1bb316998e566f7f32b75455b255492ac1dc37e75"
+    }
+  }
+}

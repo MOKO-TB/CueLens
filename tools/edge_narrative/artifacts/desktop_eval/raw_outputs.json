@@ -1,0 +1,658 @@
+{
+  "promptVersion": "edge-narrative-v1",
+  "generatedAt": "2026-12-20T13:05:05+0800",
+  "runner": "llama.cpp b13526 llama-completion.exe (win-cpu-x64, CPU only, ChatML, -no-cnv, temp=0, top-k=1, seed=42)",
+  "threads": 4,
+  "ctx": 2048,
+  "maxTokens": 768,
+  "systemPrompt": "你是 CueLens 的端侧短视频叙事规划助手。请根据输入的素材元数据与真实口述场记，为离线剪辑输出叙事方案、分镜、口播要点与字幕文案。\n只输出一个严格 JSON 对象：不要 Markdown 代码块、不要注释、不要解释或多余文字。\n规则：\n1. storyboard 必须按建议的叙事顺序覆盖输入中的每个 clipId 恰好一次；clipId 只能取输入给出的值。\n2. 严禁编造输入中未出现的价格、数字、店名、地点或评价；subtitle 与 voiceoverPoints 只能改写素材中的真实口述、字幕草稿与项目意图，信息不足时用不含数字的概括表达。\n3. subtitle 是该镜头的字幕文案：有口述的镜头必须基于口述或字幕草稿改写为一句 6-24 个字；无口述镜头可写不虚构事实的画面描述，没有把握时直接写空字符串 \"\"（不要写「无」「暂无」）；不含换行、引号、话题标签或表情。\n4. voiceoverPoints 是 2-5 条口播要点，每条 6-24 个字，用自己的话按叙事顺序概括要讲的内容，不要整句照抄口述原文；不足 2 条时结合项目意图补足，不要重复。\n5. role 用 2-4 个字标注该镜头的叙事角色，如：开场、环境、细节、口播、亮点、过渡、收尾；included=false 的镜头 role 写「备用」、purpose 写「本轮不保留」（不要写「无」）。\n6. shotType 只能是 WIDE、MEDIUM、CLOSE_UP、INTERACTION、TRANSITION、TALKING 之一；purpose 用 6-24 个字说明该镜头的叙事作用。\n7. included 表示是否保留该镜头：默认 true；只有「低质=是且口述=无」的镜头才可设为 false（至多 1 个），其余一律 true，且至少保留 1 个镜头。\n8. summary 用 10-40 个字概括整体叙事思路，不要照抄项目信息行。\n9. voiceoverPoints 必须放在顶层对象（与 summary、storyboard 同级），不要放进 storyboard 的元素里；每个 storyboard 元素只含 clipId、included、role、shotType、purpose、subtitle 六个字段。",
+  "jsonSchema": {
+    "type": "object",
+    "properties": {
+      "summary": {
+        "type": "string"
+      },
+      "storyboard": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 8,
+        "items": {
+          "type": "object",
+          "properties": {
+            "clipId": {
+              "type": "integer"
+            },
+            "included": {
+              "type": "boolean"
+            },
+            "role": {
+              "type": "string"
+            },
+            "shotType": {
+              "type": "string",
+              "enum": [
+                "WIDE",
+                "MEDIUM",
+                "CLOSE_UP",
+                "INTERACTION",
+                "TRANSITION",
+                "TALKING"
+              ]
+            },
+            "purpose": {
+              "type": "string"
+            },
+            "subtitle": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "clipId",
+            "included",
+            "role",
+            "shotType",
+            "purpose",
+            "subtitle"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "voiceoverPoints": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 5,
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "summary",
+      "storyboard",
+      "voiceoverPoints"
+    ],
+    "additionalProperties": false
+  },
+  "cases": [
+    {
+      "caseId": "demo_cafe_guide",
+      "title": "街角咖啡探店",
+      "userIntent": "用 5 个镜头记录一次虚构的街角咖啡探店，体验离线编排、事实核对与导出。",
+      "style": "GUIDE",
+      "bgm": "CAFE_LOFI",
+      "targetDurationSec": 20,
+      "editInstruction": "全套智能精剪与字幕包装",
+      "clips": [
+        {
+          "clipId": 1,
+          "order": 1,
+          "shotType": "WIDE",
+          "durationMs": 4000,
+          "qualityScore": 88,
+          "lowQuality": false,
+          "voiceNote": "",
+          "subtitleDraft": "",
+          "locationHint": "虚构街角咖啡小店"
+        },
+        {
+          "clipId": 2,
+          "order": 2,
+          "shotType": "TRANSITION",
+          "durationMs": 4000,
+          "qualityScore": 84,
+          "lowQuality": false,
+          "voiceNote": "",
+          "subtitleDraft": "",
+          "locationHint": ""
+        },
+        {
+          "clipId": 3,
+          "order": 3,
+          "shotType": "MEDIUM",
+          "durationMs": 4000,
+          "qualityScore": 84,
+          "lowQuality": false,
+          "voiceNote": "桌面是暖色灯光，座位很安静。",
+          "subtitleDraft": "桌面是暖色灯光，座位很安静。",
+          "locationHint": ""
+        },
+        {
+          "clipId": 4,
+          "order": 4,
+          "shotType": "CLOSE_UP",
+          "durationMs": 4000,
+          "qualityScore": 81,
+          "lowQuality": false,
+          "voiceNote": "咖啡拉花轮廓清楚，杯垫是米白色。",
+          "subtitleDraft": "咖啡拉花轮廓清楚，杯垫是米白色。",
+          "locationHint": ""
+        },
+        {
+          "clipId": 5,
+          "order": 5,
+          "shotType": "TALKING",
+          "durationMs": 4000,
+          "qualityScore": 79,
+          "lowQuality": false,
+          "voiceNote": "这杯拿铁18元，奶泡比较细，窗边光线很舒服。",
+          "subtitleDraft": "这杯拿铁18元，奶泡比较细，窗边光线很舒服。",
+          "locationHint": ""
+        }
+      ],
+      "facts": [
+        {
+          "categoryLabel": "地点/店名",
+          "value": "虚构街角咖啡小店",
+          "clipId": 1
+        },
+        {
+          "categoryLabel": "价格/花费",
+          "value": "18元",
+          "clipId": 5
+        }
+      ]
+    },
+    {
+      "caseId": "campus_diary",
+      "title": "社团招新演出",
+      "userIntent": "记录校园音乐社团招新演出的高光与幕后准备，做成情绪日记。",
+      "style": "DIARY",
+      "bgm": "CITY_CHILL",
+      "targetDurationSec": 0,
+      "editInstruction": "全套智能精剪与字幕包装",
+      "clips": [
+        {
+          "clipId": 11,
+          "order": 1,
+          "shotType": "WIDE",
+          "durationMs": 5200,
+          "qualityScore": 90,
+          "lowQuality": false,
+          "voiceNote": "操场边的舞台刚搭好，灯光还没亮。",
+          "subtitleDraft": "操场边的舞台刚搭好，灯光还没亮。",
+          "locationHint": "学校操场"
+        },
+        {
+          "clipId": 12,
+          "order": 2,
+          "shotType": "MEDIUM",
+          "durationMs": 4800,
+          "qualityScore": 83,
+          "lowQuality": false,
+          "voiceNote": "大家在后排调音，鼓手一直试节拍。",
+          "subtitleDraft": "大家在后排调音，鼓手一直试节拍。",
+          "locationHint": ""
+        },
+        {
+          "clipId": 13,
+          "order": 3,
+          "shotType": "CLOSE_UP",
+          "durationMs": 3600,
+          "qualityScore": 35,
+          "lowQuality": true,
+          "voiceNote": "",
+          "subtitleDraft": "",
+          "locationHint": ""
+        },
+        {
+          "clipId": 14,
+          "order": 4,
+          "shotType": "TALKING",
+          "durationMs": 5600,
+          "qualityScore": 82,
+          "lowQuality": false,
+          "voiceNote": "正式开场那一刻有点紧张，但听到台下合唱就放松了。",
+          "subtitleDraft": "正式开场那一刻有点紧张，但听到台下合唱就放松了。",
+          "locationHint": ""
+        }
+      ],
+      "facts": [
+        {
+          "categoryLabel": "地点/店名",
+          "value": "学校操场",
+          "clipId": 11
+        }
+      ]
+    },
+    {
+      "caseId": "travel_humor",
+      "title": "周末古镇暴走",
+      "userIntent": "用吐槽口吻记录周末古镇一日游，突出人多和意外惊喜。",
+      "style": "HUMOR",
+      "bgm": "CAMPUS_UPBEAT",
+      "targetDurationSec": 15,
+      "editInstruction": "压到15秒，保留口播吐槽，去掉第2段",
+      "clips": [
+        {
+          "clipId": 21,
+          "order": 1,
+          "shotType": "WIDE",
+          "durationMs": 4200,
+          "qualityScore": 86,
+          "lowQuality": false,
+          "voiceNote": "周末的古镇人山人海，刚进门就被挤着往前走。",
+          "subtitleDraft": "周末的古镇人山人海，刚进门就被挤着往前走。",
+          "locationHint": "青石古镇"
+        },
+        {
+          "clipId": 22,
+          "order": 2,
+          "shotType": "TRANSITION",
+          "durationMs": 3000,
+          "qualityScore": 82,
+          "lowQuality": false,
+          "voiceNote": "",
+          "subtitleDraft": "",
+          "locationHint": ""
+        },
+        {
+          "clipId": 23,
+          "order": 3,
+          "shotType": "CLOSE_UP",
+          "durationMs": 3600,
+          "qualityScore": 80,
+          "lowQuality": false,
+          "voiceNote": "这碗糖水12元，料给得很足，甜度刚刚好。",
+          "subtitleDraft": "这碗糖水12元，料给得很足，甜度刚刚好。",
+          "locationHint": ""
+        },
+        {
+          "clipId": 24,
+          "order": 4,
+          "shotType": "INTERACTION",
+          "durationMs": 4000,
+          "qualityScore": 78,
+          "lowQuality": false,
+          "voiceNote": "朋友非要和门口的石狮子合影，结果排队排了十分钟。",
+          "subtitleDraft": "朋友非要和门口的石狮子合影，结果排队排了十分钟。",
+          "locationHint": ""
+        },
+        {
+          "clipId": 25,
+          "order": 5,
+          "shotType": "TALKING",
+          "durationMs": 5000,
+          "qualityScore": 78,
+          "lowQuality": false,
+          "voiceNote": "总结一下：人多但糖水12元很值，下次工作日再来。",
+          "subtitleDraft": "总结一下：人多但糖水12元很值，下次工作日再来。",
+          "locationHint": ""
+        }
+      ],
+      "facts": [
+        {
+          "categoryLabel": "地点/店名",
+          "value": "青石古镇",
+          "clipId": 21
+        },
+        {
+          "categoryLabel": "价格/花费",
+          "value": "12元",
+          "clipId": 23
+        }
+      ]
+    }
+  ],
+  "runs": [
+    {
+      "tag": "qwen2.5-0.5b-instruct-q4_k_m__demo_cafe_guide__raw__r0",
+      "mode": "raw",
+      "threads": 4,
+      "ctx": 2048,
+      "maxTokens": 768,
+      "exitCode": 0,
+      "wallLatencyMs": 13992.5,
+      "peakWorkingSetBytes": 575307776,
+      "peakPrivateBytes": 510029824,
+      "timings": {
+        "prompt_eval_ms": 2122.19,
+        "prompt_eval_count": 1207,
+        "prompt_eval_unit": "1.76 ms/token",
+        "eval_ms": 11016.17,
+        "eval_count": 447,
+        "eval_unit": "24.64 ms/token",
+        "total_ms": 13272.58,
+        "total_count": 1654
+      },
+      "rawOutput": "\r\n{\r\n  \"summary\": \"街角咖啡探店｜意图：用 5 个镜头记录一次虚构的街角咖啡探店，体验离线编排、事实核对与导出。｜风格：种草攻略（GUIDE：节奏利落，突出门头、特写与价格/地点真实信息）｜目标时长：20秒｜配乐：探店 Lo-Fi\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 1,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的环境\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 2,\r\n      \"included\": true,\r\n      \"role\": \"转场\",\r\n      \"shotType\": \"TRANSITION\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的转场\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 3,\r\n      \"included\": true,\r\n      \"role\": \"特写\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的特写\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 4,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的现场口述\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 5,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的现场口述\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"这杯拿铁18元，奶泡比较细，窗边光线很舒服。\"\r\n  ]\r\n} [end of text]\r\n\r\n\r\n",
+      "cleanedOutput": "{\r\n  \"summary\": \"街角咖啡探店｜意图：用 5 个镜头记录一次虚构的街角咖啡探店，体验离线编排、事实核对与导出。｜风格：种草攻略（GUIDE：节奏利落，突出门头、特写与价格/地点真实信息）｜目标时长：20秒｜配乐：探店 Lo-Fi\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 1,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的环境\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 2,\r\n      \"included\": true,\r\n      \"role\": \"转场\",\r\n      \"shotType\": \"TRANSITION\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的转场\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 3,\r\n      \"included\": true,\r\n      \"role\": \"特写\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的特写\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 4,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的现场口述\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 5,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的现场口述\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"这杯拿铁18元，奶泡比较细，窗边光线很舒服。\"\r\n  ]\r\n}",
+      "logTail": "0.13.836.398 I common_perf_print:    samplers time =      41.44 ms /  1655 tokens\n0.13.836.399 I common_perf_print:        load time =     238.33 ms\n0.13.836.401 I common_perf_print: prompt eval time =    2122.19 ms /  1207 tokens (    1.76 ms per token,   568.75 tokens per second)\n0.13.836.403 I common_perf_print:        eval time =   11016.17 ms /   447 runs   (   24.64 ms per token,    40.58 tokens per second)\n0.13.836.403 I common_perf_print:       total time =   13272.58 ms /  1654 tokens\n0.13.836.405 I common_perf_print: unaccounted time =      20.98 ms /   0.2 %      (total - sampling - prompt eval - eval) / (total)\n0.13.836.406 I common_perf_print:    graphs reused =        444\n0.13.836.406 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)",
+      "promptChars": 917,
+      "systemPromptChars": 969,
+      "modelId": "qwen2.5-0.5b-instruct-q4_k_m",
+      "modelDisplayName": "Qwen2.5-0.5B-Instruct Q4_K_M",
+      "caseId": "demo_cafe_guide",
+      "repeat": 0
+    },
+    {
+      "tag": "qwen2.5-0.5b-instruct-q4_k_m__demo_cafe_guide__json_schema__r0",
+      "mode": "json_schema",
+      "threads": 4,
+      "ctx": 2048,
+      "maxTokens": 768,
+      "exitCode": 0,
+      "wallLatencyMs": 12428.4,
+      "peakWorkingSetBytes": 575983616,
+      "peakPrivateBytes": 511975424,
+      "timings": {
+        "prompt_eval_ms": 2433.35,
+        "prompt_eval_count": 1207,
+        "prompt_eval_unit": "2.02 ms/token",
+        "eval_ms": 8939.05,
+        "eval_count": 461,
+        "eval_unit": "19.39 ms/token",
+        "total_ms": 11494.94,
+        "total_count": 1668
+      },
+      "rawOutput": "{\r\n  \"summary\": \"街角咖啡探店｜意图：用 5 个镜头记录一次虚构的街角咖啡探店，体验离线编排、事实核对与导出。｜风格：种草攻略（GUIDE：节奏利落，突出门头、特写与价格/地点真实信息）｜目标时长：20秒｜配乐：探店 Lo-Fi\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 1,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的环境\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 2,\r\n      \"included\": true,\r\n      \"role\": \"转场\",\r\n      \"shotType\": \"TRANSITION\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的转场\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 3,\r\n      \"included\": true,\r\n      \"role\": \"特写\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的特写\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 4,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的现场口述\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 5,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的现场口述\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"这杯拿铁18元，奶泡比较细，窗边光线很舒服。\",\r\n    \"咖啡拉花轮廓清楚，杯垫是米白色。\"\r\n  ]\r\n} [end of text]\r\n\r\n\r\n",
+      "cleanedOutput": "{\r\n  \"summary\": \"街角咖啡探店｜意图：用 5 个镜头记录一次虚构的街角咖啡探店，体验离线编排、事实核对与导出。｜风格：种草攻略（GUIDE：节奏利落，突出门头、特写与价格/地点真实信息）｜目标时长：20秒｜配乐：探店 Lo-Fi\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 1,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的环境\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 2,\r\n      \"included\": true,\r\n      \"role\": \"转场\",\r\n      \"shotType\": \"TRANSITION\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的转场\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 3,\r\n      \"included\": true,\r\n      \"role\": \"特写\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的特写\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 4,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的现场口述\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 5,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"记录虚构街角咖啡小店的现场口述\",\r\n      \"subtitle\": \"地点：虚构街角咖啡小店\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"这杯拿铁18元，奶泡比较细，窗边光线很舒服。\",\r\n    \"咖啡拉花轮廓清楚，杯垫是米白色。\"\r\n  ]\r\n}",
+      "logTail": "0.12.270.648 I common_perf_print:    samplers time =      30.80 ms /  1669 tokens\n0.12.270.649 I common_perf_print:        load time =     393.13 ms\n0.12.270.653 I common_perf_print: prompt eval time =    2433.35 ms /  1207 tokens (    2.02 ms per token,   496.02 tokens per second)\n0.12.270.655 I common_perf_print:        eval time =    8939.05 ms /   461 runs   (   19.39 ms per token,    51.57 tokens per second)\n0.12.270.656 I common_perf_print:       total time =   11494.94 ms /  1668 tokens\n0.12.270.658 I common_perf_print: unaccounted time =       9.46 ms /   0.1 %      (total - sampling - prompt eval - eval) / (total)\n0.12.270.659 I common_perf_print:    graphs reused =        458\n0.12.270.660 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)",
+      "promptChars": 917,
+      "systemPromptChars": 969,
+      "modelId": "qwen2.5-0.5b-instruct-q4_k_m",
+      "modelDisplayName": "Qwen2.5-0.5B-Instruct Q4_K_M",
+      "caseId": "demo_cafe_guide",
+      "repeat": 0
+    },
+    {
+      "tag": "qwen2.5-0.5b-instruct-q4_k_m__campus_diary__raw__r0",
+      "mode": "raw",
+      "threads": 4,
+      "ctx": 2048,
+      "maxTokens": 768,
+      "exitCode": 0,
+      "wallLatencyMs": 11164.5,
+      "peakWorkingSetBytes": 574779392,
+      "peakPrivateBytes": 509829120,
+      "timings": {
+        "prompt_eval_ms": 2170.78,
+        "prompt_eval_count": 1112,
+        "prompt_eval_unit": "1.95 ms/token",
+        "eval_ms": 8224.77,
+        "eval_count": 391,
+        "eval_unit": "21.04 ms/token",
+        "total_ms": 10477.73,
+        "total_count": 1503
+      },
+      "rawOutput": "\r\n{\r\n  \"summary\": \"社团招新演出的高光时刻：操场边的舞台刚搭好，灯光还没亮。大家在后排调音，鼓手一直试节拍。正式开场那一刻有点紧张，但听到台下合唱就放松了。\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 11,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"记录校园音乐社团招新演出的高光与幕后准备，做成情绪日记。\",\r\n      \"subtitle\": \"操场边的舞台刚搭好，灯光还没亮。\"\r\n    },\r\n    {\r\n      \"clipId\": 12,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"MEDIUM\",\r\n      \"purpose\": \"记录校园音乐社团招新演出的高光与幕后准备，做成情绪日记。\",\r\n      \"subtitle\": \"大家在后排调音，鼓手一直试节拍。\",\r\n      \"voiceoverPoints\": [\r\n        \"大家在后排调音，鼓手一直试节拍。\"\r\n      ]\r\n    },\r\n    {\r\n      \"clipId\": 13,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"记录校园音乐社团招新演出的高光与幕后准备，做成情绪日记。\",\r\n      \"subtitle\": \"无\"\r\n    },\r\n    {\r\n      \"clipId\": 14,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"记录校园音乐社团招新演出的高光与幕后准备，做成情绪日记。\",\r\n      \"subtitle\": \"正式开场那一刻有点紧张，但听到台下合唱就放松了。\"\r\n    }\r\n  ]\r\n} [end of text]\r\n\r\n\r\n",
+      "cleanedOutput": "{\r\n  \"summary\": \"社团招新演出的高光时刻：操场边的舞台刚搭好，灯光还没亮。大家在后排调音，鼓手一直试节拍。正式开场那一刻有点紧张，但听到台下合唱就放松了。\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 11,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"记录校园音乐社团招新演出的高光与幕后准备，做成情绪日记。\",\r\n      \"subtitle\": \"操场边的舞台刚搭好，灯光还没亮。\"\r\n    },\r\n    {\r\n      \"clipId\": 12,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"MEDIUM\",\r\n      \"purpose\": \"记录校园音乐社团招新演出的高光与幕后准备，做成情绪日记。\",\r\n      \"subtitle\": \"大家在后排调音，鼓手一直试节拍。\",\r\n      \"voiceoverPoints\": [\r\n        \"大家在后排调音，鼓手一直试节拍。\"\r\n      ]\r\n    },\r\n    {\r\n      \"clipId\": 13,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"记录校园音乐社团招新演出的高光与幕后准备，做成情绪日记。\",\r\n      \"subtitle\": \"无\"\r\n    },\r\n    {\r\n      \"clipId\": 14,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"记录校园音乐社团招新演出的高光与幕后准备，做成情绪日记。\",\r\n      \"subtitle\": \"正式开场那一刻有点紧张，但听到台下合唱就放松了。\"\r\n    }\r\n  ]\r\n}",
+      "logTail": "0.11.019.301 I common_perf_print:    samplers time =      27.88 ms /  1504 tokens\n0.11.019.303 I common_perf_print:        load time =     274.90 ms\n0.11.019.305 I common_perf_print: prompt eval time =    2170.78 ms /  1112 tokens (    1.95 ms per token,   512.26 tokens per second)\n0.11.019.306 I common_perf_print:        eval time =    8224.77 ms /   391 runs   (   21.04 ms per token,    47.54 tokens per second)\n0.11.019.307 I common_perf_print:       total time =   10477.73 ms /  1503 tokens\n0.11.019.309 I common_perf_print: unaccounted time =      12.40 ms /   0.1 %      (total - sampling - prompt eval - eval) / (total)\n0.11.019.309 I common_perf_print:    graphs reused =        389\n0.11.019.310 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)",
+      "promptChars": 819,
+      "systemPromptChars": 969,
+      "modelId": "qwen2.5-0.5b-instruct-q4_k_m",
+      "modelDisplayName": "Qwen2.5-0.5B-Instruct Q4_K_M",
+      "caseId": "campus_diary",
+      "repeat": 0
+    },
+    {
+      "tag": "qwen2.5-0.5b-instruct-q4_k_m__campus_diary__json_schema__r0",
+      "mode": "json_schema",
+      "threads": 4,
+      "ctx": 2048,
+      "maxTokens": 768,
+      "exitCode": 0,
+      "wallLatencyMs": 9699.6,
+      "peakWorkingSetBytes": 586969088,
+      "peakPrivateBytes": 522575872,
+      "timings": {
+        "prompt_eval_ms": 1950.15,
+        "prompt_eval_count": 1112,
+        "prompt_eval_unit": "1.75 ms/token",
+        "eval_ms": 6813.5,
+        "eval_count": 345,
+        "eval_unit": "19.75 ms/token",
+        "total_ms": 8922.37,
+        "total_count": 1457
+      },
+      "rawOutput": "{\r\n  \"summary\": \"社团招新演出的高光时刻，记录了校园音乐社团的招新过程，通过现场口述，展现了紧张与放松的瞬间。\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 11,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"记录招新过程的高光时刻\",\r\n      \"subtitle\": \"操场边的舞台刚搭好，灯光还没亮。\"\r\n    },\r\n    {\r\n      \"clipId\": 12,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"MEDIUM\",\r\n      \"purpose\": \"记录现场的氛围\",\r\n      \"subtitle\": \"大家在后排调音，鼓手一直试节拍。\"\r\n    },\r\n    {\r\n      \"clipId\": 13,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"记录现场的氛围\",\r\n      \"subtitle\": \"无\"\r\n    },\r\n    {\r\n      \"clipId\": 14,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"记录现场的氛围\",\r\n      \"subtitle\": \"正式开场那一刻有点紧张，但听到台下合唱就放松了。\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"正式开场那一刻有点紧张，但听到台下合唱就放松了。\",\r\n    \"正式开场那一刻有点紧张，但听到台下合唱就放松了。\"\r\n  ]\r\n} [end of text]\r\n\r\n\r\n",
+      "cleanedOutput": "{\r\n  \"summary\": \"社团招新演出的高光时刻，记录了校园音乐社团的招新过程，通过现场口述，展现了紧张与放松的瞬间。\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 11,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"记录招新过程的高光时刻\",\r\n      \"subtitle\": \"操场边的舞台刚搭好，灯光还没亮。\"\r\n    },\r\n    {\r\n      \"clipId\": 12,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"MEDIUM\",\r\n      \"purpose\": \"记录现场的氛围\",\r\n      \"subtitle\": \"大家在后排调音，鼓手一直试节拍。\"\r\n    },\r\n    {\r\n      \"clipId\": 13,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"记录现场的氛围\",\r\n      \"subtitle\": \"无\"\r\n    },\r\n    {\r\n      \"clipId\": 14,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"记录现场的氛围\",\r\n      \"subtitle\": \"正式开场那一刻有点紧张，但听到台下合唱就放松了。\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"正式开场那一刻有点紧张，但听到台下合唱就放松了。\",\r\n    \"正式开场那一刻有点紧张，但听到台下合唱就放松了。\"\r\n  ]\r\n}",
+      "logTail": "0.09.476.739 I common_perf_print:    samplers time =      32.68 ms /  1458 tokens\n0.09.476.740 I common_perf_print:        load time =     304.01 ms\n0.09.476.742 I common_perf_print: prompt eval time =    1950.15 ms /  1112 tokens (    1.75 ms per token,   570.21 tokens per second)\n0.09.476.744 I common_perf_print:        eval time =    6813.50 ms /   345 runs   (   19.75 ms per token,    50.63 tokens per second)\n0.09.476.745 I common_perf_print:       total time =    8922.37 ms /  1457 tokens\n0.09.476.746 I common_perf_print: unaccounted time =      12.60 ms /   0.1 %      (total - sampling - prompt eval - eval) / (total)\n0.09.476.747 I common_perf_print:    graphs reused =        343\n0.09.476.747 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)",
+      "promptChars": 819,
+      "systemPromptChars": 969,
+      "modelId": "qwen2.5-0.5b-instruct-q4_k_m",
+      "modelDisplayName": "Qwen2.5-0.5B-Instruct Q4_K_M",
+      "caseId": "campus_diary",
+      "repeat": 0
+    },
+    {
+      "tag": "qwen2.5-0.5b-instruct-q4_k_m__travel_humor__raw__r0",
+      "mode": "raw",
+      "threads": 4,
+      "ctx": 2048,
+      "maxTokens": 768,
+      "exitCode": 0,
+      "wallLatencyMs": 12776.5,
+      "peakWorkingSetBytes": 575229952,
+      "peakPrivateBytes": 509919232,
+      "timings": {
+        "prompt_eval_ms": 2334.13,
+        "prompt_eval_count": 1248,
+        "prompt_eval_unit": "1.87 ms/token",
+        "eval_ms": 9464.57,
+        "eval_count": 462,
+        "eval_unit": "20.49 ms/token",
+        "total_ms": 11910.46,
+        "total_count": 1710
+      },
+      "rawOutput": "\r\n{\r\n  \"summary\": \"周末古镇暴走，人山人海，糖水12元很值，下次工作日再来。\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 21,\r\n      \"included\": true,\r\n      \"role\": \"WIDE\",\r\n      \"shotType\": \"远景/环境\",\r\n      \"purpose\": \"高能开场，优先保留真实吐槽与反转对比镜头\",\r\n      \"subtitle\": \"周末的古镇人山人海，刚进门就被挤着往前走。\"\r\n    },\r\n    {\r\n      \"clipId\": 22,\r\n      \"included\": true,\r\n      \"role\": \"TRANSITION\",\r\n      \"shotType\": \"转场镜头\",\r\n      \"purpose\": \"高能开场，优先保留真实吐槽与反转对比镜头\",\r\n      \"subtitle\": \"无\"\r\n    },\r\n    {\r\n      \"clipId\": 23,\r\n      \"included\": true,\r\n      \"role\": \"CLOSE_UP\",\r\n      \"shotType\": \"特写/细节\",\r\n      \"purpose\": \"高能开场，优先保留真实吐槽与反转对比镜头\",\r\n      \"subtitle\": \"这碗糖水12元，料给得很足，甜度刚刚好。\"\r\n    },\r\n    {\r\n      \"clipId\": 24,\r\n      \"included\": true,\r\n      \"role\": \"INTERACTION\",\r\n      \"shotType\": \"人物互动\",\r\n      \"purpose\": \"高能开场，优先保留真实吐槽与反转对比镜头\",\r\n      \"subtitle\": \"朋友非要和门口的石狮子合影，结果排队排了十分钟。\"\r\n    },\r\n    {\r\n      \"clipId\": 25,\r\n      \"included\": true,\r\n      \"role\": \"TALKING\",\r\n      \"shotType\": \"现场口述\",\r\n      \"purpose\": \"高能开场，优先保留真实吐槽与反转对比镜头\",\r\n      \"subtitle\": \"总结一下：人多但糖水12元很值，下次工作日再来。\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"周末的古镇人山人海，刚进门就被挤着往前走。\",\r\n    \"这碗糖水12元，料给得很足，甜度刚刚好。\"\r\n  ]\r\n} [end of text]\r\n\r\n\r\n",
+      "cleanedOutput": "{\r\n  \"summary\": \"周末古镇暴走，人山人海，糖水12元很值，下次工作日再来。\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 21,\r\n      \"included\": true,\r\n      \"role\": \"WIDE\",\r\n      \"shotType\": \"远景/环境\",\r\n      \"purpose\": \"高能开场，优先保留真实吐槽与反转对比镜头\",\r\n      \"subtitle\": \"周末的古镇人山人海，刚进门就被挤着往前走。\"\r\n    },\r\n    {\r\n      \"clipId\": 22,\r\n      \"included\": true,\r\n      \"role\": \"TRANSITION\",\r\n      \"shotType\": \"转场镜头\",\r\n      \"purpose\": \"高能开场，优先保留真实吐槽与反转对比镜头\",\r\n      \"subtitle\": \"无\"\r\n    },\r\n    {\r\n      \"clipId\": 23,\r\n      \"included\": true,\r\n      \"role\": \"CLOSE_UP\",\r\n      \"shotType\": \"特写/细节\",\r\n      \"purpose\": \"高能开场，优先保留真实吐槽与反转对比镜头\",\r\n      \"subtitle\": \"这碗糖水12元，料给得很足，甜度刚刚好。\"\r\n    },\r\n    {\r\n      \"clipId\": 24,\r\n      \"included\": true,\r\n      \"role\": \"INTERACTION\",\r\n      \"shotType\": \"人物互动\",\r\n      \"purpose\": \"高能开场，优先保留真实吐槽与反转对比镜头\",\r\n      \"subtitle\": \"朋友非要和门口的石狮子合影，结果排队排了十分钟。\"\r\n    },\r\n    {\r\n      \"clipId\": 25,\r\n      \"included\": true,\r\n      \"role\": \"TALKING\",\r\n      \"shotType\": \"现场口述\",\r\n      \"purpose\": \"高能开场，优先保留真实吐槽与反转对比镜头\",\r\n      \"subtitle\": \"总结一下：人多但糖水12元很值，下次工作日再来。\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"周末的古镇人山人海，刚进门就被挤着往前走。\",\r\n    \"这碗糖水12元，料给得很足，甜度刚刚好。\"\r\n  ]\r\n}",
+      "logTail": "0.12.630.647 I common_perf_print:    samplers time =      37.16 ms /  1711 tokens\n0.12.630.648 I common_perf_print:        load time =     373.05 ms\n0.12.630.650 I common_perf_print: prompt eval time =    2334.13 ms /  1248 tokens (    1.87 ms per token,   534.68 tokens per second)\n0.12.630.652 I common_perf_print:        eval time =    9464.57 ms /   462 runs   (   20.49 ms per token,    48.81 tokens per second)\n0.12.630.653 I common_perf_print:       total time =   11910.46 ms /  1710 tokens\n0.12.630.654 I common_perf_print: unaccounted time =      15.93 ms /   0.1 %      (total - sampling - prompt eval - eval) / (total)\n0.12.630.656 I common_perf_print:    graphs reused =        459\n0.12.630.657 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)",
+      "promptChars": 987,
+      "systemPromptChars": 969,
+      "modelId": "qwen2.5-0.5b-instruct-q4_k_m",
+      "modelDisplayName": "Qwen2.5-0.5B-Instruct Q4_K_M",
+      "caseId": "travel_humor",
+      "repeat": 0
+    },
+    {
+      "tag": "qwen2.5-0.5b-instruct-q4_k_m__travel_humor__json_schema__r0",
+      "mode": "json_schema",
+      "threads": 4,
+      "ctx": 2048,
+      "maxTokens": 768,
+      "exitCode": 0,
+      "wallLatencyMs": 11112.0,
+      "peakWorkingSetBytes": 575688704,
+      "peakPrivateBytes": 511164416,
+      "timings": {
+        "prompt_eval_ms": 2176.92,
+        "prompt_eval_count": 1248,
+        "prompt_eval_unit": "1.74 ms/token",
+        "eval_ms": 8114.2,
+        "eval_count": 420,
+        "eval_unit": "19.32 ms/token",
+        "total_ms": 10434.51,
+        "total_count": 1668
+      },
+      "rawOutput": "{\r\n  \"summary\": \"周末古镇暴走｜用吐槽口吻记录周末古镇一日游，突出人多和意外惊喜。\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 21,\r\n      \"included\": true,\r\n      \"role\": \"WIDE\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"高能开场，优先保留真实吐槽与反转对比镜头\",\r\n      \"subtitle\": \"周末的古镇人山人海，刚进门就被挤着往前走。\"\r\n    },\r\n    {\r\n      \"clipId\": 22,\r\n      \"included\": true,\r\n      \"role\": \"TRANSITION\",\r\n      \"shotType\": \"TRANSITION\",\r\n      \"purpose\": \"转场镜头\",\r\n      \"subtitle\": \"无\"\r\n    },\r\n    {\r\n      \"clipId\": 23,\r\n      \"included\": true,\r\n      \"role\": \"CLOSE_UP\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"特写/细节\",\r\n      \"subtitle\": \"这碗糖水12元，料给得很足，甜度刚刚好。\"\r\n    },\r\n    {\r\n      \"clipId\": 24,\r\n      \"included\": true,\r\n      \"role\": \"INTERACTION\",\r\n      \"shotType\": \"INTERACTION\",\r\n      \"purpose\": \"人物互动\",\r\n      \"subtitle\": \"朋友非要和门口的石狮子合影，结果排队排了十分钟。\"\r\n    },\r\n    {\r\n      \"clipId\": 25,\r\n      \"included\": true,\r\n      \"role\": \"TALKING\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"现场口述\",\r\n      \"subtitle\": \"总结一下：人多但糖水12元很值，下次工作日再来。\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"周末的古镇人山人海，刚进门就被挤着往前走。\",\r\n    \"这碗糖水12元，料给得很足，甜度刚刚好。\"\r\n  ]\r\n} [end of text]\r\n\r\n\r\n",
+      "cleanedOutput": "{\r\n  \"summary\": \"周末古镇暴走｜用吐槽口吻记录周末古镇一日游，突出人多和意外惊喜。\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 21,\r\n      \"included\": true,\r\n      \"role\": \"WIDE\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"高能开场，优先保留真实吐槽与反转对比镜头\",\r\n      \"subtitle\": \"周末的古镇人山人海，刚进门就被挤着往前走。\"\r\n    },\r\n    {\r\n      \"clipId\": 22,\r\n      \"included\": true,\r\n      \"role\": \"TRANSITION\",\r\n      \"shotType\": \"TRANSITION\",\r\n      \"purpose\": \"转场镜头\",\r\n      \"subtitle\": \"无\"\r\n    },\r\n    {\r\n      \"clipId\": 23,\r\n      \"included\": true,\r\n      \"role\": \"CLOSE_UP\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"特写/细节\",\r\n      \"subtitle\": \"这碗糖水12元，料给得很足，甜度刚刚好。\"\r\n    },\r\n    {\r\n      \"clipId\": 24,\r\n      \"included\": true,\r\n      \"role\": \"INTERACTION\",\r\n      \"shotType\": \"INTERACTION\",\r\n      \"purpose\": \"人物互动\",\r\n      \"subtitle\": \"朋友非要和门口的石狮子合影，结果排队排了十分钟。\"\r\n    },\r\n    {\r\n      \"clipId\": 25,\r\n      \"included\": true,\r\n      \"role\": \"TALKING\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"现场口述\",\r\n      \"subtitle\": \"总结一下：人多但糖水12元很值，下次工作日再来。\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"周末的古镇人山人海，刚进门就被挤着往前走。\",\r\n    \"这碗糖水12元，料给得很足，甜度刚刚好。\"\r\n  ]\r\n}",
+      "logTail": "0.10.966.027 I common_perf_print:    samplers time =      33.84 ms /  1669 tokens\n0.10.966.029 I common_perf_print:        load time =     251.92 ms\n0.10.966.030 I common_perf_print: prompt eval time =    2176.92 ms /  1248 tokens (    1.74 ms per token,   573.29 tokens per second)\n0.10.966.032 I common_perf_print:        eval time =    8114.20 ms /   420 runs   (   19.32 ms per token,    51.76 tokens per second)\n0.10.966.033 I common_perf_print:       total time =   10434.51 ms /  1668 tokens\n0.10.966.034 I common_perf_print: unaccounted time =      12.50 ms /   0.1 %      (total - sampling - prompt eval - eval) / (total)\n0.10.966.034 I common_perf_print:    graphs reused =        417\n0.10.966.035 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)",
+      "promptChars": 987,
+      "systemPromptChars": 969,
+      "modelId": "qwen2.5-0.5b-instruct-q4_k_m",
+      "modelDisplayName": "Qwen2.5-0.5B-Instruct Q4_K_M",
+      "caseId": "travel_humor",
+      "repeat": 0
+    },
+    {
+      "tag": "qwen2.5-1.5b-instruct-q4_k_m__demo_cafe_guide__raw__r0",
+      "mode": "raw",
+      "threads": 4,
+      "ctx": 2048,
+      "maxTokens": 768,
+      "exitCode": 0,
+      "wallLatencyMs": 24813.3,
+      "peakWorkingSetBytes": 1824870400,
+      "peakPrivateBytes": 1159634944,
+      "timings": {
+        "prompt_eval_ms": 4293.83,
+        "prompt_eval_count": 1207,
+        "prompt_eval_unit": "3.56 ms/token",
+        "eval_ms": 18812.2,
+        "eval_count": 391,
+        "eval_unit": "48.11 ms/token",
+        "total_ms": 23188.65,
+        "total_count": 1598
+      },
+      "rawOutput": "{\r\n  \"summary\": \"街角咖啡探店攻略：体验离线编排与事实核对\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 1,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"展示虚构街角咖啡小店的环境\",\r\n      \"subtitle\": \"虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 2,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"TRANSITION\",\r\n      \"purpose\": \"转场镜头\",\r\n      \"subtitle\": \"无\"\r\n    },\r\n    {\r\n      \"clipId\": 3,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"MEDIUM\",\r\n      \"purpose\": \"展示咖啡拉花的细节\",\r\n      \"subtitle\": \"咖啡拉花轮廓清楚，杯垫是米白色\"\r\n    },\r\n    {\r\n      \"clipId\": 4,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"展示咖啡杯垫的细节\",\r\n      \"subtitle\": \"咖啡拉花轮廓清楚，杯垫是米白色\"\r\n    },\r\n    {\r\n      \"clipId\": 5,\r\n      \"included\": true,\r\n      \"role\": \"口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"现场口述咖啡店的特色\",\r\n      \"subtitle\": \"这杯拿铁18元，奶泡比较细，窗边光线很舒服\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"体验虚构街角咖啡小店的环境\",\r\n    \"转场镜头展示咖啡拉花的细节\",\r\n    \"展示咖啡杯垫的细节\",\r\n    \"现场口述咖啡店的特色\"\r\n  ]\r\n} [end of text]\r\n\r\n\r\n",
+      "cleanedOutput": "{\r\n  \"summary\": \"街角咖啡探店攻略：体验离线编排与事实核对\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 1,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"展示虚构街角咖啡小店的环境\",\r\n      \"subtitle\": \"虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 2,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"TRANSITION\",\r\n      \"purpose\": \"转场镜头\",\r\n      \"subtitle\": \"无\"\r\n    },\r\n    {\r\n      \"clipId\": 3,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"MEDIUM\",\r\n      \"purpose\": \"展示咖啡拉花的细节\",\r\n      \"subtitle\": \"咖啡拉花轮廓清楚，杯垫是米白色\"\r\n    },\r\n    {\r\n      \"clipId\": 4,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"展示咖啡杯垫的细节\",\r\n      \"subtitle\": \"咖啡拉花轮廓清楚，杯垫是米白色\"\r\n    },\r\n    {\r\n      \"clipId\": 5,\r\n      \"included\": true,\r\n      \"role\": \"口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"现场口述咖啡店的特色\",\r\n      \"subtitle\": \"这杯拿铁18元，奶泡比较细，窗边光线很舒服\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"体验虚构街角咖啡小店的环境\",\r\n    \"转场镜头展示咖啡拉花的细节\",\r\n    \"展示咖啡杯垫的细节\",\r\n    \"现场口述咖啡店的特色\"\r\n  ]\r\n}",
+      "logTail": "0.24.485.329 I common_perf_print:    samplers time =      25.52 ms /  1599 tokens\n0.24.485.330 I common_perf_print:        load time =    1020.97 ms\n0.24.485.332 I common_perf_print: prompt eval time =    4293.83 ms /  1207 tokens (    3.56 ms per token,   281.10 tokens per second)\n0.24.485.333 I common_perf_print:        eval time =   18812.20 ms /   391 runs   (   48.11 ms per token,    20.78 tokens per second)\n0.24.485.334 I common_perf_print:       total time =   23188.65 ms /  1598 tokens\n0.24.485.336 I common_perf_print: unaccounted time =      15.28 ms /   0.1 %      (total - sampling - prompt eval - eval) / (total)\n0.24.485.337 I common_perf_print:    graphs reused =        388\n0.24.485.338 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)",
+      "promptChars": 917,
+      "systemPromptChars": 969,
+      "modelId": "qwen2.5-1.5b-instruct-q4_k_m",
+      "modelDisplayName": "Qwen2.5-1.5B-Instruct Q4_K_M",
+      "caseId": "demo_cafe_guide",
+      "repeat": 0
+    },
+    {
+      "tag": "qwen2.5-1.5b-instruct-q4_k_m__demo_cafe_guide__json_schema__r0",
+      "mode": "json_schema",
+      "threads": 4,
+      "ctx": 2048,
+      "maxTokens": 768,
+      "exitCode": 0,
+      "wallLatencyMs": 24311.7,
+      "peakWorkingSetBytes": 1825513472,
+      "peakPrivateBytes": 1160015872,
+      "timings": {
+        "prompt_eval_ms": 4201.53,
+        "prompt_eval_count": 1207,
+        "prompt_eval_unit": "3.48 ms/token",
+        "eval_ms": 18415.74,
+        "eval_count": 391,
+        "eval_unit": "47.10 ms/token",
+        "total_ms": 22708.36,
+        "total_count": 1598
+      },
+      "rawOutput": "{\r\n  \"summary\": \"街角咖啡探店攻略：体验离线编排与事实核对\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 1,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"展示虚构街角咖啡小店的环境\",\r\n      \"subtitle\": \"虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 2,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"TRANSITION\",\r\n      \"purpose\": \"转场镜头\",\r\n      \"subtitle\": \"无\"\r\n    },\r\n    {\r\n      \"clipId\": 3,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"MEDIUM\",\r\n      \"purpose\": \"展示咖啡拉花的细节\",\r\n      \"subtitle\": \"咖啡拉花轮廓清楚，杯垫是米白色\"\r\n    },\r\n    {\r\n      \"clipId\": 4,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"展示咖啡杯垫的细节\",\r\n      \"subtitle\": \"咖啡拉花轮廓清楚，杯垫是米白色\"\r\n    },\r\n    {\r\n      \"clipId\": 5,\r\n      \"included\": true,\r\n      \"role\": \"口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"现场口述咖啡店的特色\",\r\n      \"subtitle\": \"这杯拿铁18元，奶泡比较细，窗边光线很舒服\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"体验虚构街角咖啡小店的环境\",\r\n    \"转场镜头展示咖啡拉花的细节\",\r\n    \"展示咖啡杯垫的细节\",\r\n    \"现场口述咖啡店的特色\"\r\n  ]\r\n} [end of text]\r\n\r\n\r\n",
+      "cleanedOutput": "{\r\n  \"summary\": \"街角咖啡探店攻略：体验离线编排与事实核对\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 1,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"展示虚构街角咖啡小店的环境\",\r\n      \"subtitle\": \"虚构街角咖啡小店\"\r\n    },\r\n    {\r\n      \"clipId\": 2,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"TRANSITION\",\r\n      \"purpose\": \"转场镜头\",\r\n      \"subtitle\": \"无\"\r\n    },\r\n    {\r\n      \"clipId\": 3,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"MEDIUM\",\r\n      \"purpose\": \"展示咖啡拉花的细节\",\r\n      \"subtitle\": \"咖啡拉花轮廓清楚，杯垫是米白色\"\r\n    },\r\n    {\r\n      \"clipId\": 4,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"展示咖啡杯垫的细节\",\r\n      \"subtitle\": \"咖啡拉花轮廓清楚，杯垫是米白色\"\r\n    },\r\n    {\r\n      \"clipId\": 5,\r\n      \"included\": true,\r\n      \"role\": \"口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"现场口述咖啡店的特色\",\r\n      \"subtitle\": \"这杯拿铁18元，奶泡比较细，窗边光线很舒服\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"体验虚构街角咖啡小店的环境\",\r\n    \"转场镜头展示咖啡拉花的细节\",\r\n    \"展示咖啡杯垫的细节\",\r\n    \"现场口述咖啡店的特色\"\r\n  ]\r\n}",
+      "logTail": "0.24.025.882 I common_perf_print:    samplers time =      26.48 ms /  1599 tokens\n0.24.025.884 I common_perf_print:        load time =    1020.90 ms\n0.24.025.886 I common_perf_print: prompt eval time =    4201.53 ms /  1207 tokens (    3.48 ms per token,   287.28 tokens per second)\n0.24.025.887 I common_perf_print:        eval time =   18415.74 ms /   391 runs   (   47.10 ms per token,    21.23 tokens per second)\n0.24.025.888 I common_perf_print:       total time =   22708.36 ms /  1598 tokens\n0.24.025.890 I common_perf_print: unaccounted time =      14.84 ms /   0.1 %      (total - sampling - prompt eval - eval) / (total)\n0.24.025.891 I common_perf_print:    graphs reused =        388\n0.24.025.893 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)",
+      "promptChars": 917,
+      "systemPromptChars": 969,
+      "modelId": "qwen2.5-1.5b-instruct-q4_k_m",
+      "modelDisplayName": "Qwen2.5-1.5B-Instruct Q4_K_M",
+      "caseId": "demo_cafe_guide",
+      "repeat": 0
+    },
+    {
+      "tag": "qwen2.5-1.5b-instruct-q4_k_m__campus_diary__raw__r0",
+      "mode": "raw",
+      "threads": 4,
+      "ctx": 2048,
+      "maxTokens": 768,
+      "exitCode": 0,
+      "wallLatencyMs": 24617.2,
+      "peakWorkingSetBytes": 1825034240,
+      "peakPrivateBytes": 1159716864,
+      "timings": {
+        "prompt_eval_ms": 3780.02,
+        "prompt_eval_count": 1112,
+        "prompt_eval_unit": "3.40 ms/token",
+        "eval_ms": 19202.68,
+        "eval_count": 426,
+        "eval_unit": "45.08 ms/token",
+        "total_ms": 23068.66,
+        "total_count": 1538
+      },
+      "rawOutput": "{\r\n  \"summary\": \"记录校园音乐社团招新演出的高光与幕后准备，情绪日记风格，舒缓沉浸，优先稳定画面与个人内心感受。\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 11,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"展示舞台搭建和灯光未亮的场景\",\r\n      \"subtitle\": \"操场边的舞台刚搭好，灯光还没亮。\",\r\n      \"voiceoverPoints\": [\r\n        \"舞台搭建\",\r\n        \"灯光未亮\"\r\n      ]\r\n    },\r\n    {\r\n      \"clipId\": 12,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"MEDIUM\",\r\n      \"purpose\": \"展示调音台和鼓手\",\r\n      \"subtitle\": \"大家在后排调音，鼓手一直试节拍。\",\r\n      \"voiceoverPoints\": [\r\n        \"调音台\",\r\n        \"鼓手试节拍\"\r\n      ]\r\n    },\r\n    {\r\n      \"clipId\": 13,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"展示鼓手细节\",\r\n      \"subtitle\": \"无\",\r\n      \"voiceoverPoints\": [\r\n        \"鼓手细节\"\r\n      ]\r\n    },\r\n    {\r\n      \"clipId\": 14,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"记录正式开场时的心情\",\r\n      \"subtitle\": \"正式开场那一刻有点紧张，但听到台下合唱就放松了。\",\r\n      \"voiceoverPoints\": [\r\n        \"紧张\",\r\n        \"放松\"\r\n      ]\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"舞台搭建\",\r\n    \"大家在后排调音，鼓手一直试节拍\",\r\n    \"鼓手细节\",\r\n    \"正式开场那一刻有点紧张，但听到台下合唱就放松了\"\r\n  ]\r\n} [end of text]\r\n\r\n\r\n",
+      "cleanedOutput": "{\r\n  \"summary\": \"记录校园音乐社团招新演出的高光与幕后准备，情绪日记风格，舒缓沉浸，优先稳定画面与个人内心感受。\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 11,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"展示舞台搭建和灯光未亮的场景\",\r\n      \"subtitle\": \"操场边的舞台刚搭好，灯光还没亮。\",\r\n      \"voiceoverPoints\": [\r\n        \"舞台搭建\",\r\n        \"灯光未亮\"\r\n      ]\r\n    },\r\n    {\r\n      \"clipId\": 12,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"MEDIUM\",\r\n      \"purpose\": \"展示调音台和鼓手\",\r\n      \"subtitle\": \"大家在后排调音，鼓手一直试节拍。\",\r\n      \"voiceoverPoints\": [\r\n        \"调音台\",\r\n        \"鼓手试节拍\"\r\n      ]\r\n    },\r\n    {\r\n      \"clipId\": 13,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"展示鼓手细节\",\r\n      \"subtitle\": \"无\",\r\n      \"voiceoverPoints\": [\r\n        \"鼓手细节\"\r\n      ]\r\n    },\r\n    {\r\n      \"clipId\": 14,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"记录正式开场时的心情\",\r\n      \"subtitle\": \"正式开场那一刻有点紧张，但听到台下合唱就放松了。\",\r\n      \"voiceoverPoints\": [\r\n        \"紧张\",\r\n        \"放松\"\r\n      ]\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"舞台搭建\",\r\n    \"大家在后排调音，鼓手一直试节拍\",\r\n    \"鼓手细节\",\r\n    \"正式开场那一刻有点紧张，但听到台下合唱就放松了\"\r\n  ]\r\n}",
+      "logTail": "0.24.309.085 I common_perf_print:    samplers time =      27.68 ms /  1539 tokens\n0.24.309.090 I common_perf_print:        load time =     910.49 ms\n0.24.309.092 I common_perf_print: prompt eval time =    3780.02 ms /  1112 tokens (    3.40 ms per token,   294.18 tokens per second)\n0.24.309.094 I common_perf_print:        eval time =   19202.68 ms /   426 runs   (   45.08 ms per token,    22.18 tokens per second)\n0.24.309.094 I common_perf_print:       total time =   23068.66 ms /  1538 tokens\n0.24.309.096 I common_perf_print: unaccounted time =      15.55 ms /   0.1 %      (total - sampling - prompt eval - eval) / (total)\n0.24.309.096 I common_perf_print:    graphs reused =        423\n0.24.309.097 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)",
+      "promptChars": 819,
+      "systemPromptChars": 969,
+      "modelId": "qwen2.5-1.5b-instruct-q4_k_m",
+      "modelDisplayName": "Qwen2.5-1.5B-Instruct Q4_K_M",
+      "caseId": "campus_diary",
+      "repeat": 0
+    },
+    {
+      "tag": "qwen2.5-1.5b-instruct-q4_k_m__campus_diary__json_schema__r0",
+      "mode": "json_schema",
+      "threads": 4,
+      "ctx": 2048,
+      "maxTokens": 768,
+      "exitCode": 0,
+      "wallLatencyMs": 23139.8,
+      "peakWorkingSetBytes": 1845276672,
+      "peakPrivateBytes": 1180831744,
+      "timings": {
+        "prompt_eval_ms": 3959.03,
+        "prompt_eval_count": 1112,
+        "prompt_eval_unit": "3.56 ms/token",
+        "eval_ms": 17429.84,
+        "eval_count": 368,
+        "eval_unit": "47.36 ms/token",
+        "total_ms": 21562.33,
+        "total_count": 1480
+      },
+      "rawOutput": "{\r\n  \"summary\": \"记录校园音乐社团招新演出的高光与幕后准备，情绪日记风格，舒缓沉浸，优先稳定画面与个人内心感受。\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 11,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"展示舞台搭建和灯光未亮的场景\",\r\n      \"subtitle\": \"操场边的舞台刚搭好，灯光还没亮。\"\r\n    },\r\n    {\r\n      \"clipId\": 12,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"MEDIUM\",\r\n      \"purpose\": \"展示调音台和鼓手试节拍的场景\",\r\n      \"subtitle\": \"大家在后排调音，鼓手一直试节拍。\"\r\n    },\r\n    {\r\n      \"clipId\": 13,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"展示鼓手试节拍的细节\",\r\n      \"subtitle\": \"无\"\r\n    },\r\n    {\r\n      \"clipId\": 14,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"记录正式开场时的心情变化\",\r\n      \"subtitle\": \"正式开场那一刻有点紧张，但听到台下合唱就放松了。\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"正式开场那一刻有点紧张，但听到台下合唱就放松了。\",\r\n    \"大家在后排调音，鼓手一直试节拍。\",\r\n    \"操场边的舞台刚搭好，灯光还没亮。\"\r\n  ]\r\n} [end of text]\r\n\r\n\r\n",
+      "cleanedOutput": "{\r\n  \"summary\": \"记录校园音乐社团招新演出的高光与幕后准备，情绪日记风格，舒缓沉浸，优先稳定画面与个人内心感受。\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 11,\r\n      \"included\": true,\r\n      \"role\": \"环境\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"展示舞台搭建和灯光未亮的场景\",\r\n      \"subtitle\": \"操场边的舞台刚搭好，灯光还没亮。\"\r\n    },\r\n    {\r\n      \"clipId\": 12,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"MEDIUM\",\r\n      \"purpose\": \"展示调音台和鼓手试节拍的场景\",\r\n      \"subtitle\": \"大家在后排调音，鼓手一直试节拍。\"\r\n    },\r\n    {\r\n      \"clipId\": 13,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"展示鼓手试节拍的细节\",\r\n      \"subtitle\": \"无\"\r\n    },\r\n    {\r\n      \"clipId\": 14,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"记录正式开场时的心情变化\",\r\n      \"subtitle\": \"正式开场那一刻有点紧张，但听到台下合唱就放松了。\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"正式开场那一刻有点紧张，但听到台下合唱就放松了。\",\r\n    \"大家在后排调音，鼓手一直试节拍。\",\r\n    \"操场边的舞台刚搭好，灯光还没亮。\"\r\n  ]\r\n}",
+      "logTail": "0.22.816.007 I common_perf_print:    samplers time =      25.47 ms /  1481 tokens\n0.22.816.008 I common_perf_print:        load time =     981.51 ms\n0.22.816.012 I common_perf_print: prompt eval time =    3959.03 ms /  1112 tokens (    3.56 ms per token,   280.88 tokens per second)\n0.22.816.013 I common_perf_print:        eval time =   17429.84 ms /   368 runs   (   47.36 ms per token,    21.11 tokens per second)\n0.22.816.014 I common_perf_print:       total time =   21562.33 ms /  1480 tokens\n0.22.816.015 I common_perf_print: unaccounted time =      14.11 ms /   0.1 %      (total - sampling - prompt eval - eval) / (total)\n0.22.816.016 I common_perf_print:    graphs reused =        366\n0.22.816.016 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)",
+      "promptChars": 819,
+      "systemPromptChars": 969,
+      "modelId": "qwen2.5-1.5b-instruct-q4_k_m",
+      "modelDisplayName": "Qwen2.5-1.5B-Instruct Q4_K_M",
+      "caseId": "campus_diary",
+      "repeat": 0
+    },
+    {
+      "tag": "qwen2.5-1.5b-instruct-q4_k_m__travel_humor__raw__r0",
+      "mode": "raw",
+      "threads": 4,
+      "ctx": 2048,
+      "maxTokens": 768,
+      "exitCode": 0,
+      "wallLatencyMs": 29716.4,
+      "peakWorkingSetBytes": 1825222656,
+      "peakPrivateBytes": 1159823360,
+      "timings": {
+        "prompt_eval_ms": 4625.87,
+        "prompt_eval_count": 1248,
+        "prompt_eval_unit": "3.71 ms/token",
+        "eval_ms": 23299.64,
+        "eval_count": 391,
+        "eval_unit": "59.59 ms/token",
+        "total_ms": 28059.17,
+        "total_count": 1639
+      },
+      "rawOutput": "{\r\n  \"summary\": \"周末古镇暴走，吐槽人多糖水值，下次工作日再来。\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 21,\r\n      \"included\": true,\r\n      \"role\": \"开场\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"展示古镇环境和人多\",\r\n      \"subtitle\": \"周末的古镇人山人海，刚进门就被挤着往前走。\"\r\n    },\r\n    {\r\n      \"clipId\": 22,\r\n      \"included\": false,\r\n      \"role\": \"备用\",\r\n      \"shotType\": \"无\",\r\n      \"purpose\": \"转场镜头\",\r\n      \"subtitle\": \"无\"\r\n    },\r\n    {\r\n      \"clipId\": 23,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"展示糖水价格和甜度\",\r\n      \"subtitle\": \"这碗糖水12元，料给得很足，甜度刚刚好。\"\r\n    },\r\n    {\r\n      \"clipId\": 24,\r\n      \"included\": true,\r\n      \"role\": \"人物互动\",\r\n      \"shotType\": \"INTERACTION\",\r\n      \"purpose\": \"展示排队过程\",\r\n      \"subtitle\": \"朋友非要和门口的石狮子合影，结果排队排了十分钟。\"\r\n    },\r\n    {\r\n      \"clipId\": 25,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"总结并表达感受\",\r\n      \"subtitle\": \"总结一下：人多但糖水12元很值，下次工作日再来。\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"人多但糖水12元很值\",\r\n    \"下次工作日再来\"\r\n  ]\r\n} [end of text]\r\n\r\n\r\n",
+      "cleanedOutput": "{\r\n  \"summary\": \"周末古镇暴走，吐槽人多糖水值，下次工作日再来。\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 21,\r\n      \"included\": true,\r\n      \"role\": \"开场\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"展示古镇环境和人多\",\r\n      \"subtitle\": \"周末的古镇人山人海，刚进门就被挤着往前走。\"\r\n    },\r\n    {\r\n      \"clipId\": 22,\r\n      \"included\": false,\r\n      \"role\": \"备用\",\r\n      \"shotType\": \"无\",\r\n      \"purpose\": \"转场镜头\",\r\n      \"subtitle\": \"无\"\r\n    },\r\n    {\r\n      \"clipId\": 23,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"展示糖水价格和甜度\",\r\n      \"subtitle\": \"这碗糖水12元，料给得很足，甜度刚刚好。\"\r\n    },\r\n    {\r\n      \"clipId\": 24,\r\n      \"included\": true,\r\n      \"role\": \"人物互动\",\r\n      \"shotType\": \"INTERACTION\",\r\n      \"purpose\": \"展示排队过程\",\r\n      \"subtitle\": \"朋友非要和门口的石狮子合影，结果排队排了十分钟。\"\r\n    },\r\n    {\r\n      \"clipId\": 25,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"总结并表达感受\",\r\n      \"subtitle\": \"总结一下：人多但糖水12元很值，下次工作日再来。\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"人多但糖水12元很值\",\r\n    \"下次工作日再来\"\r\n  ]\r\n}",
+      "logTail": "0.29.450.221 I common_perf_print:    samplers time =      43.95 ms /  1640 tokens\n0.29.450.222 I common_perf_print:        load time =    1074.90 ms\n0.29.450.225 I common_perf_print: prompt eval time =    4625.87 ms /  1248 tokens (    3.71 ms per token,   269.79 tokens per second)\n0.29.450.227 I common_perf_print:        eval time =   23299.64 ms /   391 runs   (   59.59 ms per token,    16.78 tokens per second)\n0.29.450.228 I common_perf_print:       total time =   28059.17 ms /  1639 tokens\n0.29.450.230 I common_perf_print: unaccounted time =      21.49 ms /   0.1 %      (total - sampling - prompt eval - eval) / (total)\n0.29.450.231 I common_perf_print:    graphs reused =        388\n0.29.450.232 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)",
+      "promptChars": 987,
+      "systemPromptChars": 969,
+      "modelId": "qwen2.5-1.5b-instruct-q4_k_m",
+      "modelDisplayName": "Qwen2.5-1.5B-Instruct Q4_K_M",
+      "caseId": "travel_humor",
+      "repeat": 0
+    },
+    {
+      "tag": "qwen2.5-1.5b-instruct-q4_k_m__travel_humor__json_schema__r0",
+      "mode": "json_schema",
+      "threads": 4,
+      "ctx": 2048,
+      "maxTokens": 768,
+      "exitCode": 0,
+      "wallLatencyMs": 31968.4,
+      "peakWorkingSetBytes": 1825968128,
+      "peakPrivateBytes": 1161142272,
+      "timings": {
+        "prompt_eval_ms": 5331.57,
+        "prompt_eval_count": 1248,
+        "prompt_eval_unit": "4.27 ms/token",
+        "eval_ms": 24891.25,
+        "eval_count": 390,
+        "eval_unit": "63.82 ms/token",
+        "total_ms": 30371.93,
+        "total_count": 1638
+      },
+      "rawOutput": "{\r\n  \"summary\": \"周末古镇暴走，吐槽人多糖水值，下次工作日再来。\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 21,\r\n      \"included\": true,\r\n      \"role\": \"开场\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"展示古镇环境和人多\",\r\n      \"subtitle\": \"周末的古镇人山人海，刚进门就被挤着往前走。\"\r\n    },\r\n    {\r\n      \"clipId\": 22,\r\n      \"included\": false,\r\n      \"role\": \"备用\",\r\n      \"shotType\": \"TRANSITION\",\r\n      \"purpose\": \"转场镜头\",\r\n      \"subtitle\": \"\"\r\n    },\r\n    {\r\n      \"clipId\": 23,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"展示糖水价格和甜度\",\r\n      \"subtitle\": \"这碗糖水12元，料给得很足，甜度刚刚好。\"\r\n    },\r\n    {\r\n      \"clipId\": 24,\r\n      \"included\": true,\r\n      \"role\": \"人物互动\",\r\n      \"shotType\": \"INTERACTION\",\r\n      \"purpose\": \"展示排队过程\",\r\n      \"subtitle\": \"朋友非要和门口的石狮子合影，结果排队排了十分钟。\"\r\n    },\r\n    {\r\n      \"clipId\": 25,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"总结并表达感受\",\r\n      \"subtitle\": \"总结一下：人多但糖水12元很值，下次工作日再来。\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"人多但糖水12元很值\",\r\n    \"下次工作日再来\"\r\n  ]\r\n} [end of text]\r\n\r\n\r\n",
+      "cleanedOutput": "{\r\n  \"summary\": \"周末古镇暴走，吐槽人多糖水值，下次工作日再来。\",\r\n  \"storyboard\": [\r\n    {\r\n      \"clipId\": 21,\r\n      \"included\": true,\r\n      \"role\": \"开场\",\r\n      \"shotType\": \"WIDE\",\r\n      \"purpose\": \"展示古镇环境和人多\",\r\n      \"subtitle\": \"周末的古镇人山人海，刚进门就被挤着往前走。\"\r\n    },\r\n    {\r\n      \"clipId\": 22,\r\n      \"included\": false,\r\n      \"role\": \"备用\",\r\n      \"shotType\": \"TRANSITION\",\r\n      \"purpose\": \"转场镜头\",\r\n      \"subtitle\": \"\"\r\n    },\r\n    {\r\n      \"clipId\": 23,\r\n      \"included\": true,\r\n      \"role\": \"细节\",\r\n      \"shotType\": \"CLOSE_UP\",\r\n      \"purpose\": \"展示糖水价格和甜度\",\r\n      \"subtitle\": \"这碗糖水12元，料给得很足，甜度刚刚好。\"\r\n    },\r\n    {\r\n      \"clipId\": 24,\r\n      \"included\": true,\r\n      \"role\": \"人物互动\",\r\n      \"shotType\": \"INTERACTION\",\r\n      \"purpose\": \"展示排队过程\",\r\n      \"subtitle\": \"朋友非要和门口的石狮子合影，结果排队排了十分钟。\"\r\n    },\r\n    {\r\n      \"clipId\": 25,\r\n      \"included\": true,\r\n      \"role\": \"现场口述\",\r\n      \"shotType\": \"TALKING\",\r\n      \"purpose\": \"总结并表达感受\",\r\n      \"subtitle\": \"总结一下：人多但糖水12元很值，下次工作日再来。\"\r\n    }\r\n  ],\r\n  \"voiceoverPoints\": [\r\n    \"人多但糖水12元很值\",\r\n    \"下次工作日再来\"\r\n  ]\r\n}",
+      "logTail": "0.31.698.052 I common_perf_print:    samplers time =      35.19 ms /  1639 tokens\n0.31.698.053 I common_perf_print:        load time =    1005.75 ms\n0.31.698.055 I common_perf_print: prompt eval time =    5331.57 ms /  1248 tokens (    4.27 ms per token,   234.08 tokens per second)\n0.31.698.057 I common_perf_print:        eval time =   24891.25 ms /   390 runs   (   63.82 ms per token,    15.67 tokens per second)\n0.31.698.058 I common_perf_print:       total time =   30371.93 ms /  1638 tokens\n0.31.698.060 I common_perf_print: unaccounted time =      18.27 ms /   0.1 %      (total - sampling - prompt eval - eval) / (total)\n0.31.698.060 I common_perf_print:    graphs reused =        387\n0.31.698.061 I common_perf_print:   graph reallocs =          0    /     0        (same size) / (changed size)",
+      "promptChars": 987,
+      "systemPromptChars": 969,
+      "modelId": "qwen2.5-1.5b-instruct-q4_k_m",
+      "modelDisplayName": "Qwen2.5-1.5B-Instruct Q4_K_M",
+      "caseId": "travel_humor",
+      "repeat": 0
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-files-path
+        name="external_movies"
+        path="Movies/" />
+    <external-files-path
+        name="external_documents"
+        path="Documents/" />
+    <files-path
+        name="internal_clips"
+        path="clips/" />
+    <cache-path
+        name="cache"
+        path="." />
+</paths>

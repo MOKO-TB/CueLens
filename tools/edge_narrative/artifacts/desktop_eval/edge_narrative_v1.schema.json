@@ -1,0 +1,67 @@
+{
+  "type": "object",
+  "properties": {
+    "summary": {
+      "type": "string"
+    },
+    "storyboard": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "properties": {
+          "clipId": {
+            "type": "integer"
+          },
+          "included": {
+            "type": "boolean"
+          },
+          "role": {
+            "type": "string"
+          },
+          "shotType": {
+            "type": "string",
+            "enum": [
+              "WIDE",
+              "MEDIUM",
+              "CLOSE_UP",
+              "INTERACTION",
+              "TRANSITION",
+              "TALKING"
+            ]
+          },
+          "purpose": {
+            "type": "string"
+          },
+          "subtitle": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "clipId",
+          "included",
+          "role",
+          "shotType",
+          "purpose",
+          "subtitle"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "voiceoverPoints": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 5,
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "summary",
+    "storyboard",
+    "voiceoverPoints"
+  ],
+  "additionalProperties": false
+}

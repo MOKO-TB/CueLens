@@ -1,0 +1,684 @@
+{
+  "generated_by": "tools/edge_vision/evaluate.py",
+  "onnxruntime_version": "1.32.0",
+  "shot_scale": {
+    "protocol": {
+      "cv": "5-fold stratified group CV grouped by film (37 films)",
+      "int8_quantization": "onnxruntime.quantization.quantize_static, QDQ, activation UInt8, weight Int8 per-channel, MinMax calibration (300 train-fold images)",
+      "fp32_oof": "5 个折模型的 FP32 ONNX 在各自留出折上的 OOF 指标",
+      "int8_oof": "同 5 个折模型静态 INT8 量化后在各自留出折上的 OOF 指标（部署等价形态）",
+      "baselines": "现有启发式规则 / 现有手工权重 MLP / 手工特征 MLP 均为训练无关或逐折训练后在留出折评测，与 OOF 同口径"
+    },
+    "int8_oof": {
+      "n": 859,
+      "accuracy": 0.546,
+      "macro_f1": 0.5473,
+      "cohen_kappa": 0.3188,
+      "per_class": {
+        "WIDE": {
+          "support": 233,
+          "precision": 0.5316,
+          "recall": 0.6137,
+          "f1": 0.5697
+        },
+        "MEDIUM": {
+          "support": 287,
+          "precision": 0.4671,
+          "recall": 0.5192,
+          "f1": 0.4917
+        },
+        "CLOSE_UP": {
+          "support": 339,
+          "precision": 0.6531,
+          "recall": 0.5221,
+          "f1": 0.5803
+        }
+      },
+      "confusion_matrix": [
+        [
+          143,
+          61,
+          29
+        ],
+        [
+          73,
+          149,
+          65
+        ],
+        [
+          53,
+          109,
+          177
+        ]
+      ],
+      "labels": [
+        "WIDE",
+        "MEDIUM",
+        "CLOSE_UP"
+      ],
+      "accuracy_ci95": [
+        0.5111,
+        0.5786
+      ]
+    },
+    "fp32_oof": {
+      "n": 859,
+      "accuracy": 0.553,
+      "macro_f1": 0.554,
+      "cohen_kappa": 0.3285,
+      "per_class": {
+        "WIDE": {
+          "support": 233,
+          "precision": 0.5399,
+          "recall": 0.6094,
+          "f1": 0.5726
+        },
+        "MEDIUM": {
+          "support": 287,
+          "precision": 0.475,
+          "recall": 0.5296,
+          "f1": 0.5008
+        },
+        "CLOSE_UP": {
+          "support": 339,
+          "precision": 0.6558,
+          "recall": 0.5339,
+          "f1": 0.5886
+        }
+      },
+      "confusion_matrix": [
+        [
+          142,
+          61,
+          30
+        ],
+        [
+          70,
+          152,
+          65
+        ],
+        [
+          51,
+          107,
+          181
+        ]
+      ],
+      "labels": [
+        "WIDE",
+        "MEDIUM",
+        "CLOSE_UP"
+      ],
+      "accuracy_ci95": [
+        0.518,
+        0.5844
+      ]
+    },
+    "fp32_int8_oof_parity": {
+      "top1_agreement": 0.9837,
+      "prob_mean_abs_diff": 0.004106,
+      "prob_max_abs_diff": 0.170308
+    },
+    "folds": [
+      {
+        "fold": 0,
+        "n_val": 182,
+        "val_films": [
+          "10-cloverfield-lane",
+          "1917",
+          "1984",
+          "21-grams",
+          "300",
+          "a-bigger-splash",
+          "a-cock-and-bull-story",
+          "a-nightmare-on-elm-street-4-the-dream-master"
+        ],
+        "fp32_accuracy": 0.5934,
+        "int8_accuracy": 0.5824,
+        "fp32_int8_top1_agreement": 0.978,
+        "prob_mean_abs_diff": 0.004654,
+        "prob_max_abs_diff": 0.031185,
+        "quant_bytes": 30910
+      },
+      {
+        "fold": 1,
+        "n_val": 163,
+        "val_films": [
+          "12-angry-men",
+          "127-hours",
+          "13th",
+          "a-dangerous-method",
+          "a-nightmare-on-elm-street-3-dream-warriors",
+          "a-prairie-home-companion",
+          "across-the-universe"
+        ],
+        "fp32_accuracy": 0.4847,
+        "int8_accuracy": 0.4724,
+        "fp32_int8_top1_agreement": 0.9877,
+        "prob_mean_abs_diff": 0.004247,
+        "prob_max_abs_diff": 0.170308,
+        "quant_bytes": 30908
+      },
+      {
+        "fold": 2,
+        "n_val": 184,
+        "val_films": [
+          "12-years-a-slave",
+          "24-hour-party-people",
+          "28-days-later",
+          "42nd-street",
+          "71-fragments-of-a-chronology-of-chance",
+          "a-beautiful-day-in-the-neighborhood",
+          "a-cure-for-wellness",
+          "a-nightmare-on-elm-street-5-the-dream-child"
+        ],
+        "fp32_accuracy": 0.538,
+        "int8_accuracy": 0.5272,
+        "fp32_int8_top1_agreement": 0.9837,
+        "prob_mean_abs_diff": 0.003931,
+        "prob_max_abs_diff": 0.026022,
+        "quant_bytes": 30908
+      },
+      {
+        "fold": 3,
+        "n_val": 164,
+        "val_films": [
+          "2046",
+          "20th-century-women",
+          "25th-hour",
+          "3-from-hell",
+          "45-years",
+          "500-days-of-summer",
+          "8-12"
+        ],
+        "fp32_accuracy": 0.6159,
+        "int8_accuracy": 0.6098,
+        "fp32_int8_top1_agreement": 0.9817,
+        "prob_mean_abs_diff": 0.00461,
+        "prob_max_abs_diff": 0.033644,
+        "quant_bytes": 30909
+      },
+      {
+        "fold": 4,
+        "n_val": 166,
+        "val_films": [
+          "20000-days-on-earth",
+          "2001-a-space-odyssey",
+          "3-women",
+          "30-days-of-night",
+          "5-dolls-for-an-august-moon",
+          "a-date-for-mad-mary",
+          "a-pigeon-sat-on-a-branch-reflecting-on-existence"
+        ],
+        "fp32_accuracy": 0.5301,
+        "int8_accuracy": 0.5361,
+        "fp32_int8_top1_agreement": 0.988,
+        "prob_mean_abs_diff": 0.003061,
+        "prob_max_abs_diff": 0.06387,
+        "quant_bytes": 30909
+      }
+    ],
+    "final_model_fp32_int8_parity": {
+      "n": 859,
+      "top1_agreement": 0.9895,
+      "prob_mean_abs_diff": 0.002885,
+      "prob_max_abs_diff": 0.036838,
+      "note": "在全部 859 张（最终模型训练集）上比较 FP32 与 INT8 导出模型的前向输出一致性，不代表泛化精度。"
+    },
+    "quantization": {
+      "file": "shot_scale_int8.onnx",
+      "bytes": 30910,
+      "op_types": {
+        "QuantizeLinear": 8,
+        "DequantizeLinear": 16,
+        "Conv": 3,
+        "Relu": 3,
+        "GlobalAveragePool": 1,
+        "Flatten": 1,
+        "Gemm": 1,
+        "Softmax": 1
+      },
+      "initializer_dtype_counts": {
+        "2": 8,
+        "1": 16,
+        "3": 8,
+        "6": 8
+      },
+      "quantize_linear_nodes": 8,
+      "opset": [
+        {
+          "domain": "",
+          "version": 17
+        },
+        {
+          "domain": "com.microsoft.nchwc",
+          "version": 1
+        },
+        {
+          "domain": "ai.onnx.ml",
+          "version": 5
+        },
+        {
+          "domain": "ai.onnx.training",
+          "version": 1
+        },
+        {
+          "domain": "ai.onnx.preview",
+          "version": 1
+        },
+        {
+          "domain": "ai.onnx.preview.training",
+          "version": 1
+        },
+        {
+          "domain": "com.microsoft.experimental",
+          "version": 1
+        },
+        {
+          "domain": "com.microsoft",
+          "version": 1
+        },
+        {
+          "domain": "org.pytorch.aten",
+          "version": 1
+        }
+      ],
+      "ir_version": 8,
+      "producer": "onnx.quantize 0.1.0",
+      "inputs": [
+        "input"
+      ],
+      "outputs": [
+        "logits",
+        "probs"
+      ],
+      "unsupported_note": "端侧 OnnxMiniRuntime 仅执行受限算子集；加载时会显式校验算子白名单，不支持即回退。"
+    },
+    "baselines": {
+      "existing_handweight_mlp_int8": {
+        "n": 859,
+        "accuracy": 0.3364,
+        "macro_f1": 0.3094,
+        "cohen_kappa": 0.0205,
+        "per_class": {
+          "WIDE": {
+            "support": 233,
+            "precision": 0.2264,
+            "recall": 0.2575,
+            "f1": 0.241
+          },
+          "MEDIUM": {
+            "support": 287,
+            "precision": 0.3706,
+            "recall": 0.6237,
+            "f1": 0.4649
+          },
+          "CLOSE_UP": {
+            "support": 339,
+            "precision": 0.4505,
+            "recall": 0.1475,
+            "f1": 0.2222
+          }
+        },
+        "confusion_matrix": [
+          [
+            60,
+            133,
+            40
+          ],
+          [
+            87,
+            179,
+            21
+          ],
+          [
+            118,
+            171,
+            50
+          ]
+        ],
+        "labels": [
+          "WIDE",
+          "MEDIUM",
+          "CLOSE_UP"
+        ]
+      },
+      "existing_heuristic_rule": {
+        "n": 859,
+        "accuracy": 0.3458,
+        "macro_f1": 0.3286,
+        "cohen_kappa": 0.0295,
+        "per_class": {
+          "WIDE": {
+            "support": 233,
+            "precision": 0.2264,
+            "recall": 0.2575,
+            "f1": 0.241
+          },
+          "MEDIUM": {
+            "support": 287,
+            "precision": 0.3807,
+            "recall": 0.5784,
+            "f1": 0.4592
+          },
+          "CLOSE_UP": {
+            "support": 339,
+            "precision": 0.4494,
+            "recall": 0.2094,
+            "f1": 0.2857
+          }
+        },
+        "confusion_matrix": [
+          [
+            60,
+            120,
+            53
+          ],
+          [
+            87,
+            166,
+            34
+          ],
+          [
+            118,
+            150,
+            71
+          ]
+        ],
+        "labels": [
+          "WIDE",
+          "MEDIUM",
+          "CLOSE_UP"
+        ]
+      },
+      "handcrafted_features_mlp_12dim": {
+        "n": 859,
+        "accuracy": 0.5413,
+        "macro_f1": 0.5362,
+        "cohen_kappa": 0.3016,
+        "per_class": {
+          "WIDE": {
+            "support": 233,
+            "precision": 0.5556,
+            "recall": 0.4936,
+            "f1": 0.5227
+          },
+          "MEDIUM": {
+            "support": 287,
+            "precision": 0.4593,
+            "recall": 0.4913,
+            "f1": 0.4747
+          },
+          "CLOSE_UP": {
+            "support": 339,
+            "precision": 0.6058,
+            "recall": 0.6165,
+            "f1": 0.6111
+          }
+        },
+        "confusion_matrix": [
+          [
+            115,
+            73,
+            45
+          ],
+          [
+            55,
+            141,
+            91
+          ],
+          [
+            37,
+            93,
+            209
+          ]
+        ],
+        "labels": [
+          "WIDE",
+          "MEDIUM",
+          "CLOSE_UP"
+        ]
+      }
+    }
+  },
+  "aesthetics": {
+    "protocol": {
+      "data": "AADB（train 8458 / val 373 / test 1000 官方修订测试集），score ∈ [0,1] 为人工美学均分",
+      "cnn": "自研 3 层轻量 CNN（19,107 参数，48×48 RGB 输入），验证集选轮次，训练阶段未接触 test",
+      "int8_quantization": "onnxruntime.quantization.quantize_static, QDQ, activation UInt8, weight Int8 per-channel, MinMax calibration (400 train images)",
+      "baselines": "现有启发式直接评测；手工特征 MLP 仅在 train 训练；所有方法在同一 test（1000 张）上评测",
+      "metrics_note": "分数均为 0..1 尺度；MAE 越低越好，SROCC/PLCC 越高越好"
+    },
+    "splits": {
+      "train_in_sample": {
+        "fp32": {
+          "n": 8458,
+          "mae": 0.1306,
+          "mse": 0.027,
+          "rmse": 0.1644,
+          "plcc": 0.4516,
+          "srocc": 0.4384
+        },
+        "int8": {
+          "n": 8458,
+          "mae": 0.1307,
+          "mse": 0.0271,
+          "rmse": 0.1645,
+          "plcc": 0.4513,
+          "srocc": 0.4377
+        },
+        "fp32_int8": {
+          "mean_abs_diff": 0.001677,
+          "max_abs_diff": 0.07826,
+          "score100_exact_rate": 0.8415,
+          "score100_mean_abs_diff": 0.17
+        }
+      },
+      "val": {
+        "fp32": {
+          "n": 373,
+          "mae": 0.1008,
+          "mse": 0.0176,
+          "rmse": 0.1328,
+          "plcc": 0.2316,
+          "srocc": 0.2264
+        },
+        "int8": {
+          "n": 373,
+          "mae": 0.1008,
+          "mse": 0.0177,
+          "rmse": 0.1329,
+          "plcc": 0.2327,
+          "srocc": 0.2272
+        },
+        "fp32_int8": {
+          "mean_abs_diff": 0.001473,
+          "max_abs_diff": 0.008647,
+          "score100_exact_rate": 0.866,
+          "score100_mean_abs_diff": 0.134
+        }
+      },
+      "test": {
+        "fp32": {
+          "n": 1000,
+          "mae": 0.147,
+          "mse": 0.0324,
+          "rmse": 0.1799,
+          "plcc": 0.4825,
+          "srocc": 0.4673
+        },
+        "int8": {
+          "n": 1000,
+          "mae": 0.1471,
+          "mse": 0.0324,
+          "rmse": 0.18,
+          "plcc": 0.4831,
+          "srocc": 0.4667
+        },
+        "fp32_int8": {
+          "mean_abs_diff": 0.001742,
+          "max_abs_diff": 0.062874,
+          "score100_exact_rate": 0.84,
+          "score100_mean_abs_diff": 0.184
+        }
+      }
+    },
+    "test_fp32_int8_parity": {
+      "n": 1000,
+      "mean_abs_diff": 0.001742,
+      "max_abs_diff": 0.062874,
+      "score100_exact_rate": 0.84,
+      "score100_mean_abs_diff": 0.184,
+      "srocc_fp32": 0.4673,
+      "srocc_int8": 0.4667,
+      "mae_fp32": 0.147,
+      "mae_int8": 0.1471
+    },
+    "quantization": {
+      "file": "aesthetics_int8.onnx",
+      "bytes": 30988,
+      "op_types": {
+        "QuantizeLinear": 8,
+        "DequantizeLinear": 16,
+        "Conv": 3,
+        "Relu": 3,
+        "GlobalAveragePool": 1,
+        "Flatten": 1,
+        "Gemm": 1,
+        "Sigmoid": 1
+      },
+      "initializer_dtype_counts": {
+        "2": 8,
+        "1": 16,
+        "3": 8,
+        "6": 8
+      },
+      "quantize_linear_nodes": 8,
+      "opset": [
+        {
+          "domain": "",
+          "version": 17
+        },
+        {
+          "domain": "com.microsoft.nchwc",
+          "version": 1
+        },
+        {
+          "domain": "ai.onnx.ml",
+          "version": 5
+        },
+        {
+          "domain": "ai.onnx.training",
+          "version": 1
+        },
+        {
+          "domain": "ai.onnx.preview",
+          "version": 1
+        },
+        {
+          "domain": "ai.onnx.preview.training",
+          "version": 1
+        },
+        {
+          "domain": "com.microsoft.experimental",
+          "version": 1
+        },
+        {
+          "domain": "com.microsoft",
+          "version": 1
+        },
+        {
+          "domain": "org.pytorch.aten",
+          "version": 1
+        }
+      ],
+      "ir_version": 8,
+      "producer": "onnx.quantize 0.1.0",
+      "inputs": [
+        "input"
+      ],
+      "outputs": [
+        "score01"
+      ],
+      "unsupported_note": "端侧 OnnxMiniRuntime 仅执行受限算子集；加载时会显式校验算子白名单，不支持即回退。"
+    },
+    "baselines": {
+      "existing_heuristic_semantic_aesthetic": {
+        "val": {
+          "n": 373,
+          "mae": 0.2099,
+          "mse": 0.0618,
+          "rmse": 0.2486,
+          "plcc": 0.1395,
+          "srocc": 0.1298
+        },
+        "test": {
+          "n": 1000,
+          "mae": 0.2296,
+          "mse": 0.0766,
+          "rmse": 0.2768,
+          "plcc": 0.2578,
+          "srocc": 0.2346
+        },
+        "note": "EdgeVisualSemanticEngine.extractVisualProfileFromBitmap 的启发式美学公式（0..100）/100"
+      },
+      "existing_heuristic_luma_mlp_aesthetic": {
+        "val": {
+          "n": 373,
+          "mae": 0.3718,
+          "mse": 0.1588,
+          "rmse": 0.3985,
+          "plcc": 0.1046,
+          "srocc": 0.073
+        },
+        "test": {
+          "n": 1000,
+          "mae": 0.3648,
+          "mse": 0.1712,
+          "rmse": 0.4137,
+          "plcc": 0.1769,
+          "srocc": 0.1655
+        },
+        "note": "Int8EdgeShotNet.computeAestheticScore 启发式（0..100）/100"
+      },
+      "handcrafted_features_mlp_24dim": {
+        "val": {
+          "n": 373,
+          "mae": 0.1004,
+          "mse": 0.0178,
+          "rmse": 0.1334,
+          "plcc": 0.2308,
+          "srocc": 0.252
+        },
+        "test": {
+          "n": 1000,
+          "mae": 0.1473,
+          "mse": 0.0326,
+          "rmse": 0.1807,
+          "plcc": 0.4734,
+          "srocc": 0.4573
+        },
+        "note": "24 维 EdgeVisualSemanticEngine 原始特征 → 32 → 1 MLP（BCE），仅在 AADB train 上训练"
+      },
+      "handcrafted_features_mlp_12dim_luma": {
+        "val": {
+          "n": 373,
+          "mae": 0.1011,
+          "mse": 0.0175,
+          "rmse": 0.1321,
+          "plcc": 0.1316,
+          "srocc": 0.1135
+        },
+        "test": {
+          "n": 1000,
+          "mae": 0.1625,
+          "mse": 0.039,
+          "rmse": 0.1975,
+          "plcc": 0.251,
+          "srocc": 0.2475
+        },
+        "note": "12 维亮度网格特征 → 32 → 1 MLP，仅在 AADB train 上训练"
+      }
+    }
+  },
+  "elapsed_seconds": 4.8
+}

@@ -1,0 +1,4212 @@
+{
+  "environment": {
+    "measuredOn": "desktop Windows CPU（非 Android 设备/模拟器）",
+    "os": "Windows-11-10.0.26100-SP0",
+    "cpu": "AMD Ryzen 9 8945HX with Radeon Graphics",
+    "logicalCores": 32,
+    "python": "3.12.10",
+    "numpy": "2.5.5",
+    "onnxruntime": "1.32.0",
+    "intraOpThreads": 4,
+    "interOpThreads": 1,
+    "androidDeviceTested": false,
+    "note": "所有时延/内存均为桌面 CPU 实测；Android 端未集成 ONNX Runtime（见说明文档），不得当作手机实测数据"
+  },
+  "configs": {
+    "xenova_vision_fp32_text_int8": {
+      "description": "推荐部署候选：视觉 fp32（45.5MB）+ 文本动态 INT8（42.8MB）+ tokenizer.json（2.2MB）",
+      "visionFile": "vision_model.onnx",
+      "textFile": "text_model_int8.onnx",
+      "visionBytes": 45543630,
+      "textBytes": 42799230,
+      "visionSha256": "17d3c037b1d488c10c50e09f6009ea5a198caef4e0e8f4ea5617b7cb2d067ac0",
+      "textSha256": "fc8d87978623385c17a46331ffb9cb5ab7fe8b61c513c094602b85f08edd0a0b",
+      "visionLoadMs": 103.9,
+      "textLoadMs": 79.4,
+      "visionLatencyMsPerImage": {
+        "mean": 20.627,
+        "p10": 20.19,
+        "p50": 20.657,
+        "p90": 21.108,
+        "p95": 21.158,
+        "p99": 21.782,
+        "min": 18.457,
+        "max": 22.182,
+        "n": 100
+      },
+      "textLatencyMsPerPromptEN": {
+        "mean": 51.322,
+        "p10": 50.449,
+        "p50": 51.476,
+        "p90": 51.857,
+        "p95": 51.875,
+        "p99": 51.89,
+        "min": 50.264,
+        "max": 51.894,
+        "n": 10
+      },
+      "textLatencyMsPerPromptCN": {
+        "mean": 50.738,
+        "p10": 49.655,
+        "p50": 51.136,
+        "p90": 51.456,
+        "p95": 51.459,
+        "p99": 51.462,
+        "min": 48.266,
+        "max": 51.462,
+        "n": 10
+      },
+      "rawVisionNormRange": [
+        0.76,
+        1.602
+      ],
+      "rawTextNormRange": [
+        9.18,
+        9.986
+      ],
+      "text_to_image_en": {
+        "n": 100,
+        "top1_accuracy": 0.97,
+        "recall_at_5": 1.0,
+        "mrr": 0.985,
+        "per_class_accuracy": [
+          1.0,
+          1.0,
+          0.9,
+          0.9,
+          0.9,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "per_class_recall_at_5": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "confusion_matrix": [
+          [
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            9,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            0,
+            9,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            1,
+            0,
+            0,
+            0,
+            9,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10
+          ]
+        ],
+        "matched_cosine": {
+          "mean": 0.257,
+          "p10": 0.21,
+          "p50": 0.261,
+          "p90": 0.3,
+          "p95": 0.305,
+          "p99": 0.315,
+          "min": 0.156,
+          "max": 0.322,
+          "n": 100
+        },
+        "best_wrong_cosine": {
+          "mean": 0.146,
+          "p10": 0.116,
+          "p50": 0.146,
+          "p90": 0.173,
+          "p95": 0.184,
+          "p99": 0.199,
+          "min": 0.098,
+          "max": 0.206,
+          "n": 100
+        },
+        "margin": {
+          "mean": 0.11,
+          "p10": 0.067,
+          "p50": 0.111,
+          "p90": 0.159,
+          "p95": 0.166,
+          "p99": 0.183,
+          "min": -0.005,
+          "max": 0.183,
+          "n": 100
+        },
+        "worst_matched_cosine": 0.1564,
+        "highest_wrong_cosine": 0.2059,
+        "misclassified": [
+          {
+            "index": 28,
+            "true": "cassette player",
+            "pred": "gas pump",
+            "true_cos": 0.1564,
+            "pred_cos": 0.1613
+          },
+          {
+            "index": 32,
+            "true": "chain saw",
+            "pred": "English springer",
+            "true_cos": 0.2045,
+            "pred_cos": 0.2059
+          },
+          {
+            "index": 49,
+            "true": "church",
+            "pred": "tench",
+            "true_cos": 0.1666,
+            "pred_cos": 0.1709
+          }
+        ]
+      },
+      "text_to_image_cn": {
+        "n": 100,
+        "top1_accuracy": 0.34,
+        "recall_at_5": 0.74,
+        "mrr": 0.5259,
+        "per_class_accuracy": [
+          1.0,
+          0.9,
+          0.1,
+          0.0,
+          0.0,
+          0.4,
+          0.3,
+          0.3,
+          0.4,
+          0.0
+        ],
+        "per_class_recall_at_5": [
+          1.0,
+          1.0,
+          0.8,
+          0.7,
+          0.4,
+          0.7,
+          0.9,
+          1.0,
+          0.9,
+          0.0
+        ],
+        "confusion_matrix": [
+          [
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            1,
+            9,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            1,
+            3,
+            0,
+            5,
+            1,
+            0,
+            0,
+            0
+          ],
+          [
+            1,
+            1,
+            4,
+            0,
+            0,
+            1,
+            0,
+            2,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1,
+            2,
+            0,
+            1,
+            2,
+            4,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            3,
+            0,
+            0,
+            4,
+            0,
+            0,
+            2,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            3,
+            6,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            1,
+            0,
+            3,
+            3,
+            3,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            4,
+            2,
+            0,
+            4,
+            0
+          ],
+          [
+            0,
+            0,
+            4,
+            2,
+            0,
+            0,
+            3,
+            0,
+            1,
+            0
+          ]
+        ],
+        "matched_cosine": {
+          "mean": 0.123,
+          "p10": 0.084,
+          "p50": 0.125,
+          "p90": 0.161,
+          "p95": 0.167,
+          "p99": 0.186,
+          "min": 0.067,
+          "max": 0.193,
+          "n": 100
+        },
+        "best_wrong_cosine": {
+          "mean": 0.127,
+          "p10": 0.093,
+          "p50": 0.128,
+          "p90": 0.157,
+          "p95": 0.165,
+          "p99": 0.191,
+          "min": 0.072,
+          "max": 0.195,
+          "n": 100
+        },
+        "margin": {
+          "mean": -0.004,
+          "p10": -0.025,
+          "p50": -0.006,
+          "p90": 0.02,
+          "p95": 0.034,
+          "p99": 0.041,
+          "min": -0.034,
+          "max": 0.044,
+          "n": 100
+        },
+        "worst_matched_cosine": 0.0672,
+        "highest_wrong_cosine": 0.1947,
+        "misclassified": [
+          {
+            "index": 16,
+            "true": "English springer",
+            "pred": "tench",
+            "true_cos": 0.105,
+            "pred_cos": 0.1124
+          },
+          {
+            "index": 20,
+            "true": "cassette player",
+            "pred": "chain saw",
+            "true_cos": 0.1205,
+            "pred_cos": 0.1259
+          },
+          {
+            "index": 22,
+            "true": "cassette player",
+            "pred": "garbage truck",
+            "true_cos": 0.1283,
+            "pred_cos": 0.1345
+          },
+          {
+            "index": 23,
+            "true": "cassette player",
+            "pred": "French horn",
+            "true_cos": 0.1383,
+            "pred_cos": 0.1511
+          },
+          {
+            "index": 24,
+            "true": "cassette player",
+            "pred": "French horn",
+            "true_cos": 0.1172,
+            "pred_cos": 0.1335
+          },
+          {
+            "index": 25,
+            "true": "cassette player",
+            "pred": "French horn",
+            "true_cos": 0.1394,
+            "pred_cos": 0.1421
+          },
+          {
+            "index": 26,
+            "true": "cassette player",
+            "pred": "chain saw",
+            "true_cos": 0.1274,
+            "pred_cos": 0.1473
+          },
+          {
+            "index": 27,
+            "true": "cassette player",
+            "pred": "French horn",
+            "true_cos": 0.1314,
+            "pred_cos": 0.1389
+          },
+          {
+            "index": 28,
+            "true": "cassette player",
+            "pred": "French horn",
+            "true_cos": 0.1393,
+            "pred_cos": 0.1511
+          },
+          {
+            "index": 29,
+            "true": "cassette player",
+            "pred": "chain saw",
+            "true_cos": 0.1042,
+            "pred_cos": 0.1294
+          },
+          {
+            "index": 30,
+            "true": "chain saw",
+            "pred": "tench",
+            "true_cos": 0.0973,
+            "pred_cos": 0.1177
+          },
+          {
+            "index": 31,
+            "true": "chain saw",
+            "pred": "golf ball",
+            "true_cos": 0.0898,
+            "pred_cos": 0.1026
+          },
+          {
+            "index": 32,
+            "true": "chain saw",
+            "pred": "English springer",
+            "true_cos": 0.1227,
+            "pred_cos": 0.1458
+          },
+          {
+            "index": 33,
+            "true": "chain saw",
+            "pred": "gas pump",
+            "true_cos": 0.1334,
+            "pred_cos": 0.1421
+          },
+          {
+            "index": 34,
+            "true": "chain saw",
+            "pred": "French horn",
+            "true_cos": 0.1173,
+            "pred_cos": 0.1307
+          },
+          {
+            "index": 35,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.1057,
+            "pred_cos": 0.1126
+          },
+          {
+            "index": 36,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.1086,
+            "pred_cos": 0.1159
+          },
+          {
+            "index": 37,
+            "true": "chain saw",
+            "pred": "gas pump",
+            "true_cos": 0.0989,
+            "pred_cos": 0.0998
+          },
+          {
+            "index": 38,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.1313,
+            "pred_cos": 0.1408
+          },
+          {
+            "index": 39,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.0787,
+            "pred_cos": 0.0981
+          },
+          {
+            "index": 40,
+            "true": "church",
+            "pred": "gas pump",
+            "true_cos": 0.0775,
+            "pred_cos": 0.1034
+          },
+          {
+            "index": 41,
+            "true": "church",
+            "pred": "chain saw",
+            "true_cos": 0.1132,
+            "pred_cos": 0.1168
+          },
+          {
+            "index": 42,
+            "true": "church",
+            "pred": "gas pump",
+            "true_cos": 0.0835,
+            "pred_cos": 0.1048
+          },
+          {
+            "index": 43,
+            "true": "church",
+            "pred": "garbage truck",
+            "true_cos": 0.1197,
+            "pred_cos": 0.1339
+          },
+          {
+            "index": 44,
+            "true": "church",
+            "pred": "gas pump",
+            "true_cos": 0.1115,
+            "pred_cos": 0.1314
+          },
+          {
+            "index": 45,
+            "true": "church",
+            "pred": "chain saw",
+            "true_cos": 0.1024,
+            "pred_cos": 0.1064
+          },
+          {
+            "index": 46,
+            "true": "church",
+            "pred": "gas pump",
+            "true_cos": 0.0875,
+            "pred_cos": 0.1066
+          },
+          {
+            "index": 47,
+            "true": "church",
+            "pred": "French horn",
+            "true_cos": 0.1002,
+            "pred_cos": 0.104
+          },
+          {
+            "index": 48,
+            "true": "church",
+            "pred": "cassette player",
+            "true_cos": 0.0912,
+            "pred_cos": 0.1056
+          },
+          {
+            "index": 49,
+            "true": "church",
+            "pred": "garbage truck",
+            "true_cos": 0.0964,
+            "pred_cos": 0.1257
+          },
+          {
+            "index": 50,
+            "true": "French horn",
+            "pred": "cassette player",
+            "true_cos": 0.0762,
+            "pred_cos": 0.0908
+          },
+          {
+            "index": 51,
+            "true": "French horn",
+            "pred": "golf ball",
+            "true_cos": 0.0686,
+            "pred_cos": 0.0845
+          },
+          {
+            "index": 52,
+            "true": "French horn",
+            "pred": "cassette player",
+            "true_cos": 0.1362,
+            "pred_cos": 0.1448
+          },
+          {
+            "index": 56,
+            "true": "French horn",
+            "pred": "golf ball",
+            "true_cos": 0.0928,
+            "pred_cos": 0.1122
+          },
+          {
+            "index": 58,
+            "true": "French horn",
+            "pred": "English springer",
+            "true_cos": 0.0879,
+            "pred_cos": 0.1069
+          },
+          {
+            "index": 59,
+            "true": "French horn",
+            "pred": "cassette player",
+            "true_cos": 0.1193,
+            "pred_cos": 0.1258
+          },
+          {
+            "index": 60,
+            "true": "garbage truck",
+            "pred": "gas pump",
+            "true_cos": 0.0902,
+            "pred_cos": 0.0974
+          },
+          {
+            "index": 63,
+            "true": "garbage truck",
+            "pred": "gas pump",
+            "true_cos": 0.1646,
+            "pred_cos": 0.1768
+          },
+          {
+            "index": 64,
+            "true": "garbage truck",
+            "pred": "gas pump",
+            "true_cos": 0.0762,
+            "pred_cos": 0.0859
+          },
+          {
+            "index": 65,
+            "true": "garbage truck",
+            "pred": "gas pump",
+            "true_cos": 0.1933,
+            "pred_cos": 0.1947
+          },
+          {
+            "index": 66,
+            "true": "garbage truck",
+            "pred": "chain saw",
+            "true_cos": 0.0672,
+            "pred_cos": 0.0716
+          },
+          {
+            "index": 67,
+            "true": "garbage truck",
+            "pred": "gas pump",
+            "true_cos": 0.1366,
+            "pred_cos": 0.1529
+          },
+          {
+            "index": 68,
+            "true": "garbage truck",
+            "pred": "gas pump",
+            "true_cos": 0.1714,
+            "pred_cos": 0.191
+          },
+          {
+            "index": 70,
+            "true": "gas pump",
+            "pred": "garbage truck",
+            "true_cos": 0.113,
+            "pred_cos": 0.1176
+          },
+          {
+            "index": 71,
+            "true": "gas pump",
+            "pred": "French horn",
+            "true_cos": 0.1472,
+            "pred_cos": 0.155
+          },
+          {
+            "index": 72,
+            "true": "gas pump",
+            "pred": "garbage truck",
+            "true_cos": 0.1455,
+            "pred_cos": 0.1589
+          },
+          {
+            "index": 75,
+            "true": "gas pump",
+            "pred": "garbage truck",
+            "true_cos": 0.0995,
+            "pred_cos": 0.1041
+          },
+          {
+            "index": 76,
+            "true": "gas pump",
+            "pred": "French horn",
+            "true_cos": 0.1238,
+            "pred_cos": 0.1494
+          },
+          {
+            "index": 77,
+            "true": "gas pump",
+            "pred": "chain saw",
+            "true_cos": 0.152,
+            "pred_cos": 0.1554
+          },
+          {
+            "index": 79,
+            "true": "gas pump",
+            "pred": "French horn",
+            "true_cos": 0.1353,
+            "pred_cos": 0.1393
+          },
+          {
+            "index": 80,
+            "true": "golf ball",
+            "pred": "French horn",
+            "true_cos": 0.1411,
+            "pred_cos": 0.1427
+          },
+          {
+            "index": 81,
+            "true": "golf ball",
+            "pred": "garbage truck",
+            "true_cos": 0.1302,
+            "pred_cos": 0.132
+          },
+          {
+            "index": 83,
+            "true": "golf ball",
+            "pred": "French horn",
+            "true_cos": 0.1311,
+            "pred_cos": 0.1501
+          },
+          {
+            "index": 85,
+            "true": "golf ball",
+            "pred": "garbage truck",
+            "true_cos": 0.1535,
+            "pred_cos": 0.1619
+          },
+          {
+            "index": 87,
+            "true": "golf ball",
+            "pred": "French horn",
+            "true_cos": 0.16,
+            "pred_cos": 0.1631
+          },
+          {
+            "index": 88,
+            "true": "golf ball",
+            "pred": "French horn",
+            "true_cos": 0.1815,
+            "pred_cos": 0.1838
+          },
+          {
+            "index": 90,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.1061,
+            "pred_cos": 0.128
+          },
+          {
+            "index": 91,
+            "true": "parachute",
+            "pred": "chain saw",
+            "true_cos": 0.0765,
+            "pred_cos": 0.1102
+          },
+          {
+            "index": 92,
+            "true": "parachute",
+            "pred": "garbage truck",
+            "true_cos": 0.1285,
+            "pred_cos": 0.1555
+          },
+          {
+            "index": 93,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.0849,
+            "pred_cos": 0.1082
+          },
+          {
+            "index": 94,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.1111,
+            "pred_cos": 0.1328
+          },
+          {
+            "index": 95,
+            "true": "parachute",
+            "pred": "garbage truck",
+            "true_cos": 0.1151,
+            "pred_cos": 0.1397
+          },
+          {
+            "index": 96,
+            "true": "parachute",
+            "pred": "garbage truck",
+            "true_cos": 0.1177,
+            "pred_cos": 0.1465
+          },
+          {
+            "index": 97,
+            "true": "parachute",
+            "pred": "chain saw",
+            "true_cos": 0.0834,
+            "pred_cos": 0.1139
+          },
+          {
+            "index": 98,
+            "true": "parachute",
+            "pred": "golf ball",
+            "true_cos": 0.0786,
+            "pred_cos": 0.1129
+          },
+          {
+            "index": 99,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.0827,
+            "pred_cos": 0.1148
+          }
+        ]
+      },
+      "augmentedVisionLatencyMsPerImage": {
+        "mean": 20.805,
+        "p10": 20.388,
+        "p50": 20.695,
+        "p90": 21.303,
+        "p95": 21.702,
+        "p99": 23.289,
+        "min": 19.787,
+        "max": 25.559,
+        "n": 100
+      },
+      "image_to_image": {
+        "n": 100,
+        "top1_same_class": 0.98,
+        "top5_same_class": 0.99,
+        "map_at_99": 0.8689,
+        "same_class_cosine": {
+          "mean": 0.562,
+          "p10": 0.346,
+          "p50": 0.565,
+          "p90": 0.762,
+          "p95": 0.797,
+          "p99": 0.848,
+          "min": 0.13,
+          "max": 0.906,
+          "n": 900
+        },
+        "diff_class_cosine": {
+          "mean": 0.13,
+          "p10": 0.039,
+          "p50": 0.122,
+          "p90": 0.233,
+          "p95": 0.273,
+          "p99": 0.357,
+          "min": -0.08,
+          "max": 0.51,
+          "n": 9000
+        },
+        "self_cosine": 1.0,
+        "augmented_view": {
+          "description": "中心裁切 88% + 水平翻转后重新编码，与原图库 100 张做检索",
+          "cosine_to_origin": {
+            "mean": 0.952,
+            "p10": 0.913,
+            "p50": 0.966,
+            "p90": 0.984,
+            "p95": 0.987,
+            "p99": 0.991,
+            "min": 0.734,
+            "max": 0.994,
+            "n": 100
+          },
+          "top1_same_image_rate": 1.0,
+          "top5_same_image_rate": 1.0
+        }
+      },
+      "calibration": {
+        "matched_cosine": {
+          "mean": 0.257,
+          "p10": 0.21,
+          "p50": 0.261,
+          "p90": 0.3,
+          "p95": 0.305,
+          "p99": 0.315,
+          "min": 0.156,
+          "max": 0.322,
+          "n": 100
+        },
+        "best_wrong_cosine": {
+          "mean": 0.146,
+          "p10": 0.116,
+          "p50": 0.146,
+          "p90": 0.173,
+          "p95": 0.184,
+          "p99": 0.199,
+          "min": 0.098,
+          "max": 0.206,
+          "n": 100
+        }
+      },
+      "processRssAfterMB": 360.2
+    },
+    "official_export_vision_fp32_text_fp32": {
+      "description": "官方权重自行导出（export_onnx.py）fp32，数值基准",
+      "visionFile": "vision_fp32.onnx",
+      "textFile": "text_fp32.onnx",
+      "visionBytes": 45559645,
+      "textBytes": 169790764,
+      "visionSha256": "833f13c0c1c2c8ca19b4b10f1ad4c6c8bacf84fbb945720662aec4cac256b022",
+      "textSha256": "62550509fc1f4dc76ea799ecaa2bba0f86a939e4f72d777f6894e93d5cff48ef",
+      "visionLoadMs": 96.7,
+      "textLoadMs": 160.3,
+      "visionLatencyMsPerImage": {
+        "mean": 20.261,
+        "p10": 20.036,
+        "p50": 20.266,
+        "p90": 20.552,
+        "p95": 20.66,
+        "p99": 21.006,
+        "min": 17.303,
+        "max": 21.575,
+        "n": 100
+      },
+      "textLatencyMsPerPromptEN": {
+        "mean": 10.705,
+        "p10": 8.797,
+        "p50": 11.026,
+        "p90": 11.6,
+        "p95": 12.185,
+        "p99": 12.654,
+        "min": 8.266,
+        "max": 12.771,
+        "n": 10
+      },
+      "textLatencyMsPerPromptCN": {
+        "mean": 11.245,
+        "p10": 10.918,
+        "p50": 11.25,
+        "p90": 11.528,
+        "p95": 11.553,
+        "p99": 11.572,
+        "min": 10.912,
+        "max": 11.577,
+        "n": 10
+      },
+      "rawVisionNormRange": [
+        0.76,
+        1.602
+      ],
+      "rawTextNormRange": [
+        8.883,
+        10.502
+      ],
+      "text_to_image_en": {
+        "n": 100,
+        "top1_accuracy": 0.99,
+        "recall_at_5": 1.0,
+        "mrr": 0.995,
+        "per_class_accuracy": [
+          1.0,
+          0.9,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "per_class_recall_at_5": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "confusion_matrix": [
+          [
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            9,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          [
+            0,
+            0,
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10
+          ]
+        ],
+        "matched_cosine": {
+          "mean": 0.259,
+          "p10": 0.207,
+          "p50": 0.266,
+          "p90": 0.301,
+          "p95": 0.316,
+          "p99": 0.324,
+          "min": 0.114,
+          "max": 0.327,
+          "n": 100
+        },
+        "best_wrong_cosine": {
+          "mean": 0.111,
+          "p10": 0.084,
+          "p50": 0.106,
+          "p90": 0.15,
+          "p95": 0.164,
+          "p99": 0.18,
+          "min": 0.056,
+          "max": 0.181,
+          "n": 100
+        },
+        "margin": {
+          "mean": 0.148,
+          "p10": 0.094,
+          "p50": 0.155,
+          "p90": 0.196,
+          "p95": 0.203,
+          "p99": 0.209,
+          "min": -0.004,
+          "max": 0.24,
+          "n": 100
+        },
+        "worst_matched_cosine": 0.1136,
+        "highest_wrong_cosine": 0.1812,
+        "misclassified": [
+          {
+            "index": 16,
+            "true": "English springer",
+            "pred": "parachute",
+            "true_cos": 0.1136,
+            "pred_cos": 0.1175
+          }
+        ]
+      },
+      "text_to_image_cn": {
+        "n": 100,
+        "top1_accuracy": 0.57,
+        "recall_at_5": 0.82,
+        "mrr": 0.6799,
+        "per_class_accuracy": [
+          1.0,
+          1.0,
+          0.4,
+          0.1,
+          0.1,
+          0.1,
+          1.0,
+          1.0,
+          1.0,
+          0.0
+        ],
+        "per_class_recall_at_5": [
+          1.0,
+          1.0,
+          1.0,
+          0.7,
+          0.8,
+          0.7,
+          1.0,
+          1.0,
+          1.0,
+          0.0
+        ],
+        "confusion_matrix": [
+          [
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            4,
+            3,
+            0,
+            0,
+            2,
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            6,
+            1,
+            0,
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          [
+            0,
+            5,
+            0,
+            0,
+            1,
+            1,
+            1,
+            2,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            2,
+            0,
+            0,
+            1,
+            0,
+            3,
+            4,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0
+          ],
+          [
+            0,
+            1,
+            6,
+            1,
+            0,
+            0,
+            2,
+            0,
+            0,
+            0
+          ]
+        ],
+        "matched_cosine": {
+          "mean": 0.142,
+          "p10": 0.086,
+          "p50": 0.137,
+          "p90": 0.195,
+          "p95": 0.205,
+          "p99": 0.235,
+          "min": 0.067,
+          "max": 0.249,
+          "n": 100
+        },
+        "best_wrong_cosine": {
+          "mean": 0.128,
+          "p10": 0.094,
+          "p50": 0.126,
+          "p90": 0.166,
+          "p95": 0.179,
+          "p99": 0.206,
+          "min": 0.073,
+          "max": 0.21,
+          "n": 100
+        },
+        "margin": {
+          "mean": 0.013,
+          "p10": -0.021,
+          "p50": 0.006,
+          "p90": 0.059,
+          "p95": 0.068,
+          "p99": 0.081,
+          "min": -0.092,
+          "max": 0.085,
+          "n": 100
+        },
+        "worst_matched_cosine": 0.0667,
+        "highest_wrong_cosine": 0.2096,
+        "misclassified": [
+          {
+            "index": 22,
+            "true": "cassette player",
+            "pred": "chain saw",
+            "true_cos": 0.1346,
+            "pred_cos": 0.144
+          },
+          {
+            "index": 23,
+            "true": "cassette player",
+            "pred": "garbage truck",
+            "true_cos": 0.1576,
+            "pred_cos": 0.1791
+          },
+          {
+            "index": 24,
+            "true": "cassette player",
+            "pred": "garbage truck",
+            "true_cos": 0.138,
+            "pred_cos": 0.1383
+          },
+          {
+            "index": 26,
+            "true": "cassette player",
+            "pred": "chain saw",
+            "true_cos": 0.1652,
+            "pred_cos": 0.1694
+          },
+          {
+            "index": 27,
+            "true": "cassette player",
+            "pred": "gas pump",
+            "true_cos": 0.1396,
+            "pred_cos": 0.1446
+          },
+          {
+            "index": 29,
+            "true": "cassette player",
+            "pred": "chain saw",
+            "true_cos": 0.143,
+            "pred_cos": 0.153
+          },
+          {
+            "index": 30,
+            "true": "chain saw",
+            "pred": "gas pump",
+            "true_cos": 0.1132,
+            "pred_cos": 0.1228
+          },
+          {
+            "index": 31,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.0933,
+            "pred_cos": 0.1151
+          },
+          {
+            "index": 32,
+            "true": "chain saw",
+            "pred": "English springer",
+            "true_cos": 0.11,
+            "pred_cos": 0.2016
+          },
+          {
+            "index": 33,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.1513,
+            "pred_cos": 0.1699
+          },
+          {
+            "index": 35,
+            "true": "chain saw",
+            "pred": "gas pump",
+            "true_cos": 0.1144,
+            "pred_cos": 0.1352
+          },
+          {
+            "index": 36,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.1282,
+            "pred_cos": 0.1547
+          },
+          {
+            "index": 37,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.0693,
+            "pred_cos": 0.0794
+          },
+          {
+            "index": 38,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.1313,
+            "pred_cos": 0.1592
+          },
+          {
+            "index": 39,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.0898,
+            "pred_cos": 0.1027
+          },
+          {
+            "index": 40,
+            "true": "church",
+            "pred": "garbage truck",
+            "true_cos": 0.0752,
+            "pred_cos": 0.0939
+          },
+          {
+            "index": 41,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.0926,
+            "pred_cos": 0.1101
+          },
+          {
+            "index": 43,
+            "true": "church",
+            "pred": "French horn",
+            "true_cos": 0.1113,
+            "pred_cos": 0.1138
+          },
+          {
+            "index": 44,
+            "true": "church",
+            "pred": "gas pump",
+            "true_cos": 0.0852,
+            "pred_cos": 0.0895
+          },
+          {
+            "index": 45,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.0862,
+            "pred_cos": 0.0994
+          },
+          {
+            "index": 46,
+            "true": "church",
+            "pred": "gas pump",
+            "true_cos": 0.0699,
+            "pred_cos": 0.0736
+          },
+          {
+            "index": 47,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.0831,
+            "pred_cos": 0.0983
+          },
+          {
+            "index": 48,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.0925,
+            "pred_cos": 0.0979
+          },
+          {
+            "index": 49,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.0739,
+            "pred_cos": 0.0926
+          },
+          {
+            "index": 51,
+            "true": "French horn",
+            "pred": "golf ball",
+            "true_cos": 0.0765,
+            "pred_cos": 0.0959
+          },
+          {
+            "index": 52,
+            "true": "French horn",
+            "pred": "golf ball",
+            "true_cos": 0.1327,
+            "pred_cos": 0.1439
+          },
+          {
+            "index": 53,
+            "true": "French horn",
+            "pred": "gas pump",
+            "true_cos": 0.1313,
+            "pred_cos": 0.1451
+          },
+          {
+            "index": 54,
+            "true": "French horn",
+            "pred": "gas pump",
+            "true_cos": 0.1011,
+            "pred_cos": 0.1036
+          },
+          {
+            "index": 55,
+            "true": "French horn",
+            "pred": "gas pump",
+            "true_cos": 0.1273,
+            "pred_cos": 0.138
+          },
+          {
+            "index": 56,
+            "true": "French horn",
+            "pred": "golf ball",
+            "true_cos": 0.0846,
+            "pred_cos": 0.1121
+          },
+          {
+            "index": 57,
+            "true": "French horn",
+            "pred": "cassette player",
+            "true_cos": 0.1375,
+            "pred_cos": 0.1462
+          },
+          {
+            "index": 58,
+            "true": "French horn",
+            "pred": "golf ball",
+            "true_cos": 0.1058,
+            "pred_cos": 0.1404
+          },
+          {
+            "index": 59,
+            "true": "French horn",
+            "pred": "cassette player",
+            "true_cos": 0.1235,
+            "pred_cos": 0.1328
+          },
+          {
+            "index": 90,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.1187,
+            "pred_cos": 0.1371
+          },
+          {
+            "index": 91,
+            "true": "parachute",
+            "pred": "chain saw",
+            "true_cos": 0.092,
+            "pred_cos": 0.103
+          },
+          {
+            "index": 92,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.1372,
+            "pred_cos": 0.1584
+          },
+          {
+            "index": 93,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.0942,
+            "pred_cos": 0.1111
+          },
+          {
+            "index": 94,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.1208,
+            "pred_cos": 0.1424
+          },
+          {
+            "index": 95,
+            "true": "parachute",
+            "pred": "garbage truck",
+            "true_cos": 0.1146,
+            "pred_cos": 0.132
+          },
+          {
+            "index": 96,
+            "true": "parachute",
+            "pred": "garbage truck",
+            "true_cos": 0.1142,
+            "pred_cos": 0.1384
+          },
+          {
+            "index": 97,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.1188,
+            "pred_cos": 0.1372
+          },
+          {
+            "index": 98,
+            "true": "parachute",
+            "pred": "English springer",
+            "true_cos": 0.0667,
+            "pred_cos": 0.0795
+          },
+          {
+            "index": 99,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.1016,
+            "pred_cos": 0.118
+          }
+        ]
+      },
+      "augmentedVisionLatencyMsPerImage": {
+        "mean": 20.464,
+        "p10": 20.205,
+        "p50": 20.508,
+        "p90": 20.646,
+        "p95": 20.747,
+        "p99": 20.824,
+        "min": 19.693,
+        "max": 21.02,
+        "n": 100
+      },
+      "image_to_image": {
+        "n": 100,
+        "top1_same_class": 0.98,
+        "top5_same_class": 0.99,
+        "map_at_99": 0.8689,
+        "same_class_cosine": {
+          "mean": 0.562,
+          "p10": 0.346,
+          "p50": 0.565,
+          "p90": 0.762,
+          "p95": 0.797,
+          "p99": 0.848,
+          "min": 0.13,
+          "max": 0.906,
+          "n": 900
+        },
+        "diff_class_cosine": {
+          "mean": 0.13,
+          "p10": 0.039,
+          "p50": 0.122,
+          "p90": 0.233,
+          "p95": 0.273,
+          "p99": 0.357,
+          "min": -0.08,
+          "max": 0.51,
+          "n": 9000
+        },
+        "self_cosine": 1.0,
+        "augmented_view": {
+          "description": "中心裁切 88% + 水平翻转后重新编码，与原图库 100 张做检索",
+          "cosine_to_origin": {
+            "mean": 0.952,
+            "p10": 0.913,
+            "p50": 0.966,
+            "p90": 0.984,
+            "p95": 0.987,
+            "p99": 0.991,
+            "min": 0.734,
+            "max": 0.994,
+            "n": 100
+          },
+          "top1_same_image_rate": 1.0,
+          "top5_same_image_rate": 1.0
+        }
+      },
+      "calibration": {
+        "matched_cosine": {
+          "mean": 0.259,
+          "p10": 0.207,
+          "p50": 0.266,
+          "p90": 0.301,
+          "p95": 0.316,
+          "p99": 0.324,
+          "min": 0.114,
+          "max": 0.327,
+          "n": 100
+        },
+        "best_wrong_cosine": {
+          "mean": 0.111,
+          "p10": 0.084,
+          "p50": 0.106,
+          "p90": 0.15,
+          "p95": 0.164,
+          "p99": 0.18,
+          "min": 0.056,
+          "max": 0.181,
+          "n": 100
+        }
+      },
+      "processRssAfterMB": 488.0
+    },
+    "official_export_vision_fp32_text_int8": {
+      "description": "视觉 fp32 + 自量化文本 INT8（quantize_onnx.py dynamic）",
+      "visionFile": "vision_model.onnx",
+      "textFile": "text_int8.onnx",
+      "visionBytes": 45543630,
+      "textBytes": 42870947,
+      "visionSha256": "17d3c037b1d488c10c50e09f6009ea5a198caef4e0e8f4ea5617b7cb2d067ac0",
+      "textSha256": "b311898b8530dcfb8ab1329e1debe909ef76d8f8fed9b2122b9664b9aac1659e",
+      "visionLoadMs": 93.7,
+      "textLoadMs": 63.7,
+      "visionLatencyMsPerImage": {
+        "mean": 20.383,
+        "p10": 20.164,
+        "p50": 20.605,
+        "p90": 20.8,
+        "p95": 20.877,
+        "p99": 21.686,
+        "min": 13.52,
+        "max": 22.092,
+        "n": 100
+      },
+      "textLatencyMsPerPromptEN": {
+        "mean": 51.42,
+        "p10": 50.757,
+        "p50": 52.288,
+        "p90": 52.595,
+        "p95": 52.769,
+        "p99": 52.908,
+        "min": 44.273,
+        "max": 52.942,
+        "n": 10
+      },
+      "textLatencyMsPerPromptCN": {
+        "mean": 51.999,
+        "p10": 51.448,
+        "p50": 52.198,
+        "p90": 52.408,
+        "p95": 52.41,
+        "p99": 52.411,
+        "min": 50.716,
+        "max": 52.412,
+        "n": 10
+      },
+      "rawVisionNormRange": [
+        0.76,
+        1.602
+      ],
+      "rawTextNormRange": [
+        9.153,
+        9.938
+      ],
+      "text_to_image_en": {
+        "n": 100,
+        "top1_accuracy": 0.98,
+        "recall_at_5": 1.0,
+        "mrr": 0.99,
+        "per_class_accuracy": [
+          1.0,
+          1.0,
+          0.9,
+          1.0,
+          0.9,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "per_class_recall_at_5": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "confusion_matrix": [
+          [
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            9,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            1,
+            0,
+            0,
+            0,
+            9,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10
+          ]
+        ],
+        "matched_cosine": {
+          "mean": 0.257,
+          "p10": 0.204,
+          "p50": 0.264,
+          "p90": 0.304,
+          "p95": 0.311,
+          "p99": 0.329,
+          "min": 0.157,
+          "max": 0.329,
+          "n": 100
+        },
+        "best_wrong_cosine": {
+          "mean": 0.148,
+          "p10": 0.119,
+          "p50": 0.148,
+          "p90": 0.177,
+          "p95": 0.184,
+          "p99": 0.197,
+          "min": 0.092,
+          "max": 0.201,
+          "n": 100
+        },
+        "margin": {
+          "mean": 0.109,
+          "p10": 0.062,
+          "p50": 0.115,
+          "p90": 0.151,
+          "p95": 0.17,
+          "p99": 0.176,
+          "min": -0.024,
+          "max": 0.184,
+          "n": 100
+        },
+        "worst_matched_cosine": 0.1566,
+        "highest_wrong_cosine": 0.2014,
+        "misclassified": [
+          {
+            "index": 28,
+            "true": "cassette player",
+            "pred": "gas pump",
+            "true_cos": 0.1609,
+            "pred_cos": 0.169
+          },
+          {
+            "index": 49,
+            "true": "church",
+            "pred": "tench",
+            "true_cos": 0.1566,
+            "pred_cos": 0.1804
+          }
+        ]
+      },
+      "text_to_image_cn": {
+        "n": 100,
+        "top1_accuracy": 0.32,
+        "recall_at_5": 0.75,
+        "mrr": 0.4926,
+        "per_class_accuracy": [
+          0.9,
+          0.9,
+          0.1,
+          0.1,
+          0.0,
+          0.4,
+          0.1,
+          0.1,
+          0.6,
+          0.0
+        ],
+        "per_class_recall_at_5": [
+          1.0,
+          1.0,
+          0.7,
+          0.7,
+          0.8,
+          0.9,
+          0.5,
+          0.9,
+          1.0,
+          0.0
+        ],
+        "confusion_matrix": [
+          [
+            9,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            9,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            0
+          ],
+          [
+            0,
+            0,
+            1,
+            3,
+            2,
+            4,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            1,
+            1,
+            4,
+            1,
+            0,
+            1,
+            0,
+            1,
+            1,
+            0
+          ],
+          [
+            0,
+            7,
+            0,
+            0,
+            0,
+            0,
+            0,
+            3,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            3,
+            0,
+            0,
+            4,
+            0,
+            0,
+            3,
+            0
+          ],
+          [
+            0,
+            1,
+            0,
+            1,
+            0,
+            0,
+            1,
+            7,
+            0,
+            0
+          ],
+          [
+            1,
+            1,
+            2,
+            1,
+            1,
+            3,
+            0,
+            1,
+            0,
+            0
+          ],
+          [
+            1,
+            0,
+            0,
+            0,
+            0,
+            2,
+            1,
+            0,
+            6,
+            0
+          ],
+          [
+            0,
+            0,
+            9,
+            0,
+            0,
+            0,
+            1,
+            0,
+            0,
+            0
+          ]
+        ],
+        "matched_cosine": {
+          "mean": 0.122,
+          "p10": 0.084,
+          "p50": 0.124,
+          "p90": 0.157,
+          "p95": 0.171,
+          "p99": 0.184,
+          "min": 0.05,
+          "max": 0.186,
+          "n": 100
+        },
+        "best_wrong_cosine": {
+          "mean": 0.131,
+          "p10": 0.102,
+          "p50": 0.128,
+          "p90": 0.161,
+          "p95": 0.169,
+          "p99": 0.185,
+          "min": 0.072,
+          "max": 0.199,
+          "n": 100
+        },
+        "margin": {
+          "mean": -0.009,
+          "p10": -0.03,
+          "p50": -0.008,
+          "p90": 0.011,
+          "p95": 0.013,
+          "p99": 0.019,
+          "min": -0.039,
+          "max": 0.021,
+          "n": 100
+        },
+        "worst_matched_cosine": 0.0498,
+        "highest_wrong_cosine": 0.1991,
+        "misclassified": [
+          {
+            "index": 0,
+            "true": "tench",
+            "pred": "golf ball",
+            "true_cos": 0.1565,
+            "pred_cos": 0.161
+          },
+          {
+            "index": 11,
+            "true": "English springer",
+            "pred": "golf ball",
+            "true_cos": 0.098,
+            "pred_cos": 0.1004
+          },
+          {
+            "index": 20,
+            "true": "cassette player",
+            "pred": "church",
+            "true_cos": 0.1128,
+            "pred_cos": 0.1254
+          },
+          {
+            "index": 22,
+            "true": "cassette player",
+            "pred": "French horn",
+            "true_cos": 0.1253,
+            "pred_cos": 0.1356
+          },
+          {
+            "index": 23,
+            "true": "cassette player",
+            "pred": "French horn",
+            "true_cos": 0.1392,
+            "pred_cos": 0.144
+          },
+          {
+            "index": 24,
+            "true": "cassette player",
+            "pred": "French horn",
+            "true_cos": 0.1131,
+            "pred_cos": 0.1341
+          },
+          {
+            "index": 25,
+            "true": "cassette player",
+            "pred": "chain saw",
+            "true_cos": 0.1334,
+            "pred_cos": 0.1395
+          },
+          {
+            "index": 26,
+            "true": "cassette player",
+            "pred": "church",
+            "true_cos": 0.1308,
+            "pred_cos": 0.1586
+          },
+          {
+            "index": 27,
+            "true": "cassette player",
+            "pred": "French horn",
+            "true_cos": 0.1233,
+            "pred_cos": 0.1452
+          },
+          {
+            "index": 28,
+            "true": "cassette player",
+            "pred": "chain saw",
+            "true_cos": 0.1422,
+            "pred_cos": 0.1614
+          },
+          {
+            "index": 29,
+            "true": "cassette player",
+            "pred": "chain saw",
+            "true_cos": 0.0987,
+            "pred_cos": 0.1362
+          },
+          {
+            "index": 30,
+            "true": "chain saw",
+            "pred": "tench",
+            "true_cos": 0.0983,
+            "pred_cos": 0.1173
+          },
+          {
+            "index": 31,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.0886,
+            "pred_cos": 0.1078
+          },
+          {
+            "index": 32,
+            "true": "chain saw",
+            "pred": "English springer",
+            "true_cos": 0.1258,
+            "pred_cos": 0.1507
+          },
+          {
+            "index": 33,
+            "true": "chain saw",
+            "pred": "gas pump",
+            "true_cos": 0.123,
+            "pred_cos": 0.1474
+          },
+          {
+            "index": 34,
+            "true": "chain saw",
+            "pred": "French horn",
+            "true_cos": 0.1276,
+            "pred_cos": 0.1332
+          },
+          {
+            "index": 35,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.103,
+            "pred_cos": 0.1208
+          },
+          {
+            "index": 36,
+            "true": "chain saw",
+            "pred": "golf ball",
+            "true_cos": 0.1127,
+            "pred_cos": 0.1226
+          },
+          {
+            "index": 38,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.1148,
+            "pred_cos": 0.1484
+          },
+          {
+            "index": 39,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.0814,
+            "pred_cos": 0.102
+          },
+          {
+            "index": 40,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.0772,
+            "pred_cos": 0.1134
+          },
+          {
+            "index": 41,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.1273,
+            "pred_cos": 0.1326
+          },
+          {
+            "index": 42,
+            "true": "church",
+            "pred": "gas pump",
+            "true_cos": 0.0794,
+            "pred_cos": 0.1001
+          },
+          {
+            "index": 43,
+            "true": "church",
+            "pred": "gas pump",
+            "true_cos": 0.1141,
+            "pred_cos": 0.1279
+          },
+          {
+            "index": 44,
+            "true": "church",
+            "pred": "gas pump",
+            "true_cos": 0.1104,
+            "pred_cos": 0.128
+          },
+          {
+            "index": 45,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.101,
+            "pred_cos": 0.1221
+          },
+          {
+            "index": 46,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.0814,
+            "pred_cos": 0.1045
+          },
+          {
+            "index": 47,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.1022,
+            "pred_cos": 0.113
+          },
+          {
+            "index": 48,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.0932,
+            "pred_cos": 0.1125
+          },
+          {
+            "index": 49,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.112,
+            "pred_cos": 0.1256
+          },
+          {
+            "index": 50,
+            "true": "French horn",
+            "pred": "cassette player",
+            "true_cos": 0.0837,
+            "pred_cos": 0.1004
+          },
+          {
+            "index": 51,
+            "true": "French horn",
+            "pred": "golf ball",
+            "true_cos": 0.0813,
+            "pred_cos": 0.1021
+          },
+          {
+            "index": 52,
+            "true": "French horn",
+            "pred": "cassette player",
+            "true_cos": 0.1444,
+            "pred_cos": 0.1461
+          },
+          {
+            "index": 56,
+            "true": "French horn",
+            "pred": "golf ball",
+            "true_cos": 0.1029,
+            "pred_cos": 0.1183
+          },
+          {
+            "index": 58,
+            "true": "French horn",
+            "pred": "golf ball",
+            "true_cos": 0.0934,
+            "pred_cos": 0.1247
+          },
+          {
+            "index": 59,
+            "true": "French horn",
+            "pred": "cassette player",
+            "true_cos": 0.1296,
+            "pred_cos": 0.1425
+          },
+          {
+            "index": 60,
+            "true": "garbage truck",
+            "pred": "gas pump",
+            "true_cos": 0.0626,
+            "pred_cos": 0.0999
+          },
+          {
+            "index": 61,
+            "true": "garbage truck",
+            "pred": "English springer",
+            "true_cos": 0.0823,
+            "pred_cos": 0.1113
+          },
+          {
+            "index": 62,
+            "true": "garbage truck",
+            "pred": "gas pump",
+            "true_cos": 0.1223,
+            "pred_cos": 0.1315
+          },
+          {
+            "index": 63,
+            "true": "garbage truck",
+            "pred": "gas pump",
+            "true_cos": 0.1537,
+            "pred_cos": 0.1678
+          },
+          {
+            "index": 64,
+            "true": "garbage truck",
+            "pred": "gas pump",
+            "true_cos": 0.0613,
+            "pred_cos": 0.0788
+          },
+          {
+            "index": 65,
+            "true": "garbage truck",
+            "pred": "gas pump",
+            "true_cos": 0.1839,
+            "pred_cos": 0.1991
+          },
+          {
+            "index": 66,
+            "true": "garbage truck",
+            "pred": "chain saw",
+            "true_cos": 0.0498,
+            "pred_cos": 0.0725
+          },
+          {
+            "index": 67,
+            "true": "garbage truck",
+            "pred": "gas pump",
+            "true_cos": 0.1214,
+            "pred_cos": 0.1513
+          },
+          {
+            "index": 68,
+            "true": "garbage truck",
+            "pred": "gas pump",
+            "true_cos": 0.1551,
+            "pred_cos": 0.185
+          },
+          {
+            "index": 70,
+            "true": "gas pump",
+            "pred": "chain saw",
+            "true_cos": 0.1065,
+            "pred_cos": 0.1066
+          },
+          {
+            "index": 71,
+            "true": "gas pump",
+            "pred": "French horn",
+            "true_cos": 0.1383,
+            "pred_cos": 0.1447
+          },
+          {
+            "index": 72,
+            "true": "gas pump",
+            "pred": "English springer",
+            "true_cos": 0.1444,
+            "pred_cos": 0.1509
+          },
+          {
+            "index": 73,
+            "true": "gas pump",
+            "pred": "tench",
+            "true_cos": 0.1061,
+            "pred_cos": 0.111
+          },
+          {
+            "index": 74,
+            "true": "gas pump",
+            "pred": "cassette player",
+            "true_cos": 0.1092,
+            "pred_cos": 0.1126
+          },
+          {
+            "index": 75,
+            "true": "gas pump",
+            "pred": "cassette player",
+            "true_cos": 0.0966,
+            "pred_cos": 0.099
+          },
+          {
+            "index": 76,
+            "true": "gas pump",
+            "pred": "French horn",
+            "true_cos": 0.1274,
+            "pred_cos": 0.1462
+          },
+          {
+            "index": 77,
+            "true": "gas pump",
+            "pred": "church",
+            "true_cos": 0.1401,
+            "pred_cos": 0.1525
+          },
+          {
+            "index": 79,
+            "true": "gas pump",
+            "pred": "French horn",
+            "true_cos": 0.1267,
+            "pred_cos": 0.1338
+          },
+          {
+            "index": 80,
+            "true": "golf ball",
+            "pred": "French horn",
+            "true_cos": 0.1413,
+            "pred_cos": 0.1468
+          },
+          {
+            "index": 81,
+            "true": "golf ball",
+            "pred": "tench",
+            "true_cos": 0.1315,
+            "pred_cos": 0.1323
+          },
+          {
+            "index": 83,
+            "true": "golf ball",
+            "pred": "garbage truck",
+            "true_cos": 0.1452,
+            "pred_cos": 0.1518
+          },
+          {
+            "index": 84,
+            "true": "golf ball",
+            "pred": "French horn",
+            "true_cos": 0.1642,
+            "pred_cos": 0.1664
+          },
+          {
+            "index": 90,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.1109,
+            "pred_cos": 0.1259
+          },
+          {
+            "index": 91,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.0862,
+            "pred_cos": 0.1094
+          },
+          {
+            "index": 92,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.1301,
+            "pred_cos": 0.1511
+          },
+          {
+            "index": 93,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.0896,
+            "pred_cos": 0.1128
+          },
+          {
+            "index": 94,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.1036,
+            "pred_cos": 0.1328
+          },
+          {
+            "index": 95,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.104,
+            "pred_cos": 0.1355
+          },
+          {
+            "index": 96,
+            "true": "parachute",
+            "pred": "garbage truck",
+            "true_cos": 0.114,
+            "pred_cos": 0.1408
+          },
+          {
+            "index": 97,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.0844,
+            "pred_cos": 0.1231
+          },
+          {
+            "index": 98,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.0843,
+            "pred_cos": 0.1139
+          },
+          {
+            "index": 99,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.0794,
+            "pred_cos": 0.1166
+          }
+        ]
+      },
+      "augmentedVisionLatencyMsPerImage": {
+        "mean": 20.431,
+        "p10": 20.144,
+        "p50": 20.449,
+        "p90": 20.749,
+        "p95": 20.788,
+        "p99": 20.868,
+        "min": 19.531,
+        "max": 21.145,
+        "n": 100
+      },
+      "image_to_image": {
+        "n": 100,
+        "top1_same_class": 0.98,
+        "top5_same_class": 0.99,
+        "map_at_99": 0.8689,
+        "same_class_cosine": {
+          "mean": 0.562,
+          "p10": 0.346,
+          "p50": 0.565,
+          "p90": 0.762,
+          "p95": 0.797,
+          "p99": 0.848,
+          "min": 0.13,
+          "max": 0.906,
+          "n": 900
+        },
+        "diff_class_cosine": {
+          "mean": 0.13,
+          "p10": 0.039,
+          "p50": 0.122,
+          "p90": 0.233,
+          "p95": 0.273,
+          "p99": 0.357,
+          "min": -0.08,
+          "max": 0.51,
+          "n": 9000
+        },
+        "self_cosine": 1.0,
+        "augmented_view": {
+          "description": "中心裁切 88% + 水平翻转后重新编码，与原图库 100 张做检索",
+          "cosine_to_origin": {
+            "mean": 0.952,
+            "p10": 0.913,
+            "p50": 0.966,
+            "p90": 0.984,
+            "p95": 0.987,
+            "p99": 0.991,
+            "min": 0.734,
+            "max": 0.994,
+            "n": 100
+          },
+          "top1_same_image_rate": 1.0,
+          "top5_same_image_rate": 1.0
+        }
+      },
+      "calibration": {
+        "matched_cosine": {
+          "mean": 0.257,
+          "p10": 0.204,
+          "p50": 0.264,
+          "p90": 0.304,
+          "p95": 0.311,
+          "p99": 0.329,
+          "min": 0.157,
+          "max": 0.329,
+          "n": 100
+        },
+        "best_wrong_cosine": {
+          "mean": 0.148,
+          "p10": 0.119,
+          "p50": 0.148,
+          "p90": 0.177,
+          "p95": 0.184,
+          "p99": 0.197,
+          "min": 0.092,
+          "max": 0.201,
+          "n": 100
+        }
+      },
+      "processRssAfterMB": 373.8
+    },
+    "xenova_vision_fp32_text_fp32": {
+      "description": "Xenova fp32 视觉 + fp32 文本（170MB，仅作对照）",
+      "visionFile": "vision_model.onnx",
+      "textFile": "text_model.onnx",
+      "visionBytes": 45543630,
+      "textBytes": 169807789,
+      "visionSha256": "17d3c037b1d488c10c50e09f6009ea5a198caef4e0e8f4ea5617b7cb2d067ac0",
+      "textSha256": "f6e9bd5742bfc515889e901634d8a2ff2a57fab8564e4ad3760e800b1a51b77c",
+      "visionLoadMs": 92.6,
+      "textLoadMs": 191.4,
+      "visionLatencyMsPerImage": {
+        "mean": 20.161,
+        "p10": 20.111,
+        "p50": 20.413,
+        "p90": 20.711,
+        "p95": 20.883,
+        "p99": 21.194,
+        "min": 11.709,
+        "max": 21.962,
+        "n": 100
+      },
+      "textLatencyMsPerPromptEN": {
+        "mean": 11.226,
+        "p10": 10.878,
+        "p50": 11.093,
+        "p90": 11.924,
+        "p95": 11.997,
+        "p99": 12.055,
+        "min": 10.614,
+        "max": 12.07,
+        "n": 10
+      },
+      "textLatencyMsPerPromptCN": {
+        "mean": 11.173,
+        "p10": 10.984,
+        "p50": 11.167,
+        "p90": 11.36,
+        "p95": 11.417,
+        "p99": 11.462,
+        "min": 10.977,
+        "max": 11.474,
+        "n": 10
+      },
+      "rawVisionNormRange": [
+        0.76,
+        1.602
+      ],
+      "rawTextNormRange": [
+        8.883,
+        10.502
+      ],
+      "text_to_image_en": {
+        "n": 100,
+        "top1_accuracy": 0.99,
+        "recall_at_5": 1.0,
+        "mrr": 0.995,
+        "per_class_accuracy": [
+          1.0,
+          0.9,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "per_class_recall_at_5": [
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "confusion_matrix": [
+          [
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            9,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1
+          ],
+          [
+            0,
+            0,
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10
+          ]
+        ],
+        "matched_cosine": {
+          "mean": 0.259,
+          "p10": 0.207,
+          "p50": 0.266,
+          "p90": 0.301,
+          "p95": 0.316,
+          "p99": 0.324,
+          "min": 0.114,
+          "max": 0.327,
+          "n": 100
+        },
+        "best_wrong_cosine": {
+          "mean": 0.111,
+          "p10": 0.084,
+          "p50": 0.106,
+          "p90": 0.15,
+          "p95": 0.164,
+          "p99": 0.18,
+          "min": 0.056,
+          "max": 0.181,
+          "n": 100
+        },
+        "margin": {
+          "mean": 0.148,
+          "p10": 0.094,
+          "p50": 0.155,
+          "p90": 0.196,
+          "p95": 0.203,
+          "p99": 0.209,
+          "min": -0.004,
+          "max": 0.24,
+          "n": 100
+        },
+        "worst_matched_cosine": 0.1136,
+        "highest_wrong_cosine": 0.1812,
+        "misclassified": [
+          {
+            "index": 16,
+            "true": "English springer",
+            "pred": "parachute",
+            "true_cos": 0.1136,
+            "pred_cos": 0.1175
+          }
+        ]
+      },
+      "text_to_image_cn": {
+        "n": 100,
+        "top1_accuracy": 0.57,
+        "recall_at_5": 0.82,
+        "mrr": 0.6799,
+        "per_class_accuracy": [
+          1.0,
+          1.0,
+          0.4,
+          0.1,
+          0.1,
+          0.1,
+          1.0,
+          1.0,
+          1.0,
+          0.0
+        ],
+        "per_class_recall_at_5": [
+          1.0,
+          1.0,
+          1.0,
+          0.7,
+          0.8,
+          0.7,
+          1.0,
+          1.0,
+          1.0,
+          0.0
+        ],
+        "confusion_matrix": [
+          [
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            10,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            4,
+            3,
+            0,
+            0,
+            2,
+            1,
+            0,
+            0
+          ],
+          [
+            0,
+            1,
+            6,
+            1,
+            0,
+            0,
+            0,
+            2,
+            0,
+            0
+          ],
+          [
+            0,
+            5,
+            0,
+            0,
+            1,
+            1,
+            1,
+            2,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            2,
+            0,
+            0,
+            1,
+            0,
+            3,
+            4,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            10,
+            0
+          ],
+          [
+            0,
+            1,
+            6,
+            1,
+            0,
+            0,
+            2,
+            0,
+            0,
+            0
+          ]
+        ],
+        "matched_cosine": {
+          "mean": 0.142,
+          "p10": 0.086,
+          "p50": 0.137,
+          "p90": 0.195,
+          "p95": 0.205,
+          "p99": 0.235,
+          "min": 0.067,
+          "max": 0.249,
+          "n": 100
+        },
+        "best_wrong_cosine": {
+          "mean": 0.128,
+          "p10": 0.094,
+          "p50": 0.126,
+          "p90": 0.166,
+          "p95": 0.179,
+          "p99": 0.206,
+          "min": 0.073,
+          "max": 0.21,
+          "n": 100
+        },
+        "margin": {
+          "mean": 0.013,
+          "p10": -0.021,
+          "p50": 0.006,
+          "p90": 0.059,
+          "p95": 0.068,
+          "p99": 0.081,
+          "min": -0.092,
+          "max": 0.085,
+          "n": 100
+        },
+        "worst_matched_cosine": 0.0667,
+        "highest_wrong_cosine": 0.2096,
+        "misclassified": [
+          {
+            "index": 22,
+            "true": "cassette player",
+            "pred": "chain saw",
+            "true_cos": 0.1346,
+            "pred_cos": 0.144
+          },
+          {
+            "index": 23,
+            "true": "cassette player",
+            "pred": "garbage truck",
+            "true_cos": 0.1576,
+            "pred_cos": 0.1791
+          },
+          {
+            "index": 24,
+            "true": "cassette player",
+            "pred": "garbage truck",
+            "true_cos": 0.138,
+            "pred_cos": 0.1383
+          },
+          {
+            "index": 26,
+            "true": "cassette player",
+            "pred": "chain saw",
+            "true_cos": 0.1652,
+            "pred_cos": 0.1694
+          },
+          {
+            "index": 27,
+            "true": "cassette player",
+            "pred": "gas pump",
+            "true_cos": 0.1396,
+            "pred_cos": 0.1446
+          },
+          {
+            "index": 29,
+            "true": "cassette player",
+            "pred": "chain saw",
+            "true_cos": 0.143,
+            "pred_cos": 0.153
+          },
+          {
+            "index": 30,
+            "true": "chain saw",
+            "pred": "gas pump",
+            "true_cos": 0.1132,
+            "pred_cos": 0.1228
+          },
+          {
+            "index": 31,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.0933,
+            "pred_cos": 0.1151
+          },
+          {
+            "index": 32,
+            "true": "chain saw",
+            "pred": "English springer",
+            "true_cos": 0.11,
+            "pred_cos": 0.2016
+          },
+          {
+            "index": 33,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.1513,
+            "pred_cos": 0.1699
+          },
+          {
+            "index": 35,
+            "true": "chain saw",
+            "pred": "gas pump",
+            "true_cos": 0.1144,
+            "pred_cos": 0.1352
+          },
+          {
+            "index": 36,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.1282,
+            "pred_cos": 0.1547
+          },
+          {
+            "index": 37,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.0693,
+            "pred_cos": 0.0794
+          },
+          {
+            "index": 38,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.1313,
+            "pred_cos": 0.1592
+          },
+          {
+            "index": 39,
+            "true": "chain saw",
+            "pred": "cassette player",
+            "true_cos": 0.0898,
+            "pred_cos": 0.1027
+          },
+          {
+            "index": 40,
+            "true": "church",
+            "pred": "garbage truck",
+            "true_cos": 0.0752,
+            "pred_cos": 0.0939
+          },
+          {
+            "index": 41,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.0926,
+            "pred_cos": 0.1101
+          },
+          {
+            "index": 43,
+            "true": "church",
+            "pred": "French horn",
+            "true_cos": 0.1113,
+            "pred_cos": 0.1138
+          },
+          {
+            "index": 44,
+            "true": "church",
+            "pred": "gas pump",
+            "true_cos": 0.0852,
+            "pred_cos": 0.0895
+          },
+          {
+            "index": 45,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.0862,
+            "pred_cos": 0.0994
+          },
+          {
+            "index": 46,
+            "true": "church",
+            "pred": "gas pump",
+            "true_cos": 0.0699,
+            "pred_cos": 0.0736
+          },
+          {
+            "index": 47,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.0831,
+            "pred_cos": 0.0983
+          },
+          {
+            "index": 48,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.0925,
+            "pred_cos": 0.0979
+          },
+          {
+            "index": 49,
+            "true": "church",
+            "pred": "English springer",
+            "true_cos": 0.0739,
+            "pred_cos": 0.0926
+          },
+          {
+            "index": 51,
+            "true": "French horn",
+            "pred": "golf ball",
+            "true_cos": 0.0765,
+            "pred_cos": 0.0959
+          },
+          {
+            "index": 52,
+            "true": "French horn",
+            "pred": "golf ball",
+            "true_cos": 0.1327,
+            "pred_cos": 0.1439
+          },
+          {
+            "index": 53,
+            "true": "French horn",
+            "pred": "gas pump",
+            "true_cos": 0.1313,
+            "pred_cos": 0.1451
+          },
+          {
+            "index": 54,
+            "true": "French horn",
+            "pred": "gas pump",
+            "true_cos": 0.1011,
+            "pred_cos": 0.1036
+          },
+          {
+            "index": 55,
+            "true": "French horn",
+            "pred": "gas pump",
+            "true_cos": 0.1273,
+            "pred_cos": 0.138
+          },
+          {
+            "index": 56,
+            "true": "French horn",
+            "pred": "golf ball",
+            "true_cos": 0.0846,
+            "pred_cos": 0.1121
+          },
+          {
+            "index": 57,
+            "true": "French horn",
+            "pred": "cassette player",
+            "true_cos": 0.1375,
+            "pred_cos": 0.1462
+          },
+          {
+            "index": 58,
+            "true": "French horn",
+            "pred": "golf ball",
+            "true_cos": 0.1058,
+            "pred_cos": 0.1404
+          },
+          {
+            "index": 59,
+            "true": "French horn",
+            "pred": "cassette player",
+            "true_cos": 0.1235,
+            "pred_cos": 0.1328
+          },
+          {
+            "index": 90,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.1187,
+            "pred_cos": 0.1371
+          },
+          {
+            "index": 91,
+            "true": "parachute",
+            "pred": "chain saw",
+            "true_cos": 0.092,
+            "pred_cos": 0.103
+          },
+          {
+            "index": 92,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.1372,
+            "pred_cos": 0.1584
+          },
+          {
+            "index": 93,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.0942,
+            "pred_cos": 0.1111
+          },
+          {
+            "index": 94,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.1208,
+            "pred_cos": 0.1424
+          },
+          {
+            "index": 95,
+            "true": "parachute",
+            "pred": "garbage truck",
+            "true_cos": 0.1146,
+            "pred_cos": 0.132
+          },
+          {
+            "index": 96,
+            "true": "parachute",
+            "pred": "garbage truck",
+            "true_cos": 0.1142,
+            "pred_cos": 0.1384
+          },
+          {
+            "index": 97,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.1188,
+            "pred_cos": 0.1372
+          },
+          {
+            "index": 98,
+            "true": "parachute",
+            "pred": "English springer",
+            "true_cos": 0.0667,
+            "pred_cos": 0.0795
+          },
+          {
+            "index": 99,
+            "true": "parachute",
+            "pred": "cassette player",
+            "true_cos": 0.1016,
+            "pred_cos": 0.118
+          }
+        ]
+      },
+      "augmentedVisionLatencyMsPerImage": {
+        "mean": 20.499,
+        "p10": 20.146,
+        "p50": 20.404,
+        "p90": 20.99,
+        "p95": 21.636,
+        "p99": 22.311,
+        "min": 17.464,
+        "max": 23.133,
+        "n": 100
+      },
+      "image_to_image": {
+        "n": 100,
+        "top1_same_class": 0.98,
+        "top5_same_class": 0.99,
+        "map_at_99": 0.8689,
+        "same_class_cosine": {
+          "mean": 0.562,
+          "p10": 0.346,
+          "p50": 0.565,
+          "p90": 0.762,
+          "p95": 0.797,
+          "p99": 0.848,
+          "min": 0.13,
+          "max": 0.906,
+          "n": 900
+        },
+        "diff_class_cosine": {
+          "mean": 0.13,
+          "p10": 0.039,
+          "p50": 0.122,
+          "p90": 0.233,
+          "p95": 0.273,
+          "p99": 0.357,
+          "min": -0.08,
+          "max": 0.51,
+          "n": 9000
+        },
+        "self_cosine": 1.0,
+        "augmented_view": {
+          "description": "中心裁切 88% + 水平翻转后重新编码，与原图库 100 张做检索",
+          "cosine_to_origin": {
+            "mean": 0.952,
+            "p10": 0.913,
+            "p50": 0.966,
+            "p90": 0.984,
+            "p95": 0.987,
+            "p99": 0.991,
+            "min": 0.734,
+            "max": 0.994,
+            "n": 100
+          },
+          "top1_same_image_rate": 1.0,
+          "top5_same_image_rate": 1.0
+        }
+      },
+      "calibration": {
+        "matched_cosine": {
+          "mean": 0.259,
+          "p10": 0.207,
+          "p50": 0.266,
+          "p90": 0.301,
+          "p95": 0.316,
+          "p99": 0.324,
+          "min": 0.114,
+          "max": 0.327,
+          "n": 100
+        },
+        "best_wrong_cosine": {
+          "mean": 0.111,
+          "p10": 0.084,
+          "p50": 0.106,
+          "p90": 0.15,
+          "p95": 0.164,
+          "p99": 0.18,
+          "min": 0.056,
+          "max": 0.181,
+          "n": 100
+        }
+      },
+      "processRssAfterMB": 493.1
+    },
+    "xenova_vision_int8_broken_probe": {
+      "description": "Xenova vision_model_int8.onnx 抽检（数值异常，不推荐）",
+      "visionBytes": 11846808,
+      "visionSha256": "7a1b45f57fb9f3cde9d325759883e9451d7281336caeb9c576ae918e72080f0b",
+      "visionLatencyMsPerImage": {
+        "mean": 482.488,
+        "p10": 472.759,
+        "p50": 484.399,
+        "p90": 488.608,
+        "p95": 489.699,
+        "p99": 490.571,
+        "min": 470.089,
+        "max": 490.789,
+        "n": 10
+      },
+      "cosineVsFp32Vision": {
+        "mean": 0.07195,
+        "min": -0.02137,
+        "max": 0.19062
+      },
+      "rawNormRange": [
+        0.92,
+        7.42
+      ]
+    }
+  },
+  "legacy24_baseline": {
+    "description": "现有 EdgeVisualSemanticEngine 24 维低层特征（Python 对照移植：HSV 色调/明暗/饱和度/梯度/肤色/蓝天/暖食等 + 关键词原型）",
+    "extractMsPerImage": 8.26,
+    "text_to_image_cn_class_names": {
+      "top1_accuracy_tieAware": 0.1,
+      "perQuery": {
+        "丁鱥（鱼）": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "英国史宾格犬": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "磁带播放机": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "电锯": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "教堂": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "法国号": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "垃圾车": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "加油机": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "高尔夫球": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "降落伞": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        }
+      }
+    },
+    "text_to_image_en_class_prompts": {
+      "top1_accuracy_tieAware": 0.1,
+      "perQuery": {
+        "a photo of a tench, a type of fish": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "a photo of an English springer spaniel, a type of dog": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "a photo of a cassette player": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "a photo of a chain saw": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "a photo of a church": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "a photo of a French horn": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "a photo of a garbage truck": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "a photo of a gas pump": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "a photo of a golf ball": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        },
+        "a photo of a parachute": {
+          "maxScore": 0.0,
+          "nonzeroCount": 0,
+          "atTopCount": 100,
+          "trueClassAtTopCount": 10
+        }
+      }
+    },
+    "image_to_image": {
+      "top1_same_class": 0.19,
+      "map_at_99": 0.1948
+    },
+    "tag_examples": {
+      "tench": [
+        "暖调美食",
+        "人像画面"
+      ],
+      "English springer": [
+        "暖调美食",
+        "人像画面"
+      ],
+      "cassette player": [
+        "明亮通透"
+      ],
+      "chain saw": [
+        "微距特写",
+        "明亮通透"
+      ],
+      "church": [
+        "暖调美食",
+        "人像画面"
+      ],
+      "French horn": [
+        "暖调美食",
+        "暗调氛围",
+        "人像画面",
+        "微距特写"
+      ],
+      "garbage truck": [
+        "微距特写"
+      ],
+      "gas pump": [
+        "暖调美食",
+        "户外晴空",
+        "人像画面"
+      ],
+      "golf ball": [
+        "暖调美食",
+        "人像画面",
+        "微距特写",
+        "日落黄昏"
+      ],
+      "parachute": [
+        "微距特写"
+      ]
+    }
+  },
+  "expected_text_ranking_cases": [
+    {
+      "image": "class0/0.bin",
+      "trueClass": "tench",
+      "candidateTexts": [
+        {
+          "text": "a photo of a tench, a type of fish",
+          "cosine": 0.2315,
+          "rank": 1
+        },
+        {
+          "text": "a photo of an English springer spaniel, a type of dog",
+          "cosine": 0.04,
+          "rank": 10
+        },
+        {
+          "text": "a photo of a cassette player",
+          "cosine": 0.0787,
+          "rank": 4
+        },
+        {
+          "text": "a photo of a chain saw",
+          "cosine": 0.0868,
+          "rank": 3
+        },
+        {
+          "text": "a photo of a church",
+          "cosine": 0.0529,
+          "rank": 9
+        },
+        {
+          "text": "a photo of a French horn",
+          "cosine": 0.1007,
+          "rank": 2
+        },
+        {
+          "text": "a photo of a garbage truck",
+          "cosine": 0.0735,
+          "rank": 5
+        },
+        {
+          "text": "a photo of a gas pump",
+          "cosine": 0.0686,
+          "rank": 7
+        },
+        {
+          "text": "a photo of a golf ball",
+          "cosine": 0.066,
+          "rank": 8
+        },
+        {
+          "text": "a photo of a parachute",
+          "cosine": 0.0726,
+          "rank": 6
+        }
+      ]
+    },
+    {
+      "image": "class4/0.bin",
+      "trueClass": "church",
+      "candidateTexts": [
+        {
+          "text": "a photo of a tench, a type of fish",
+          "cosine": 0.0324,
+          "rank": 8
+        },
+        {
+          "text": "a photo of an English springer spaniel, a type of dog",
+          "cosine": 0.0079,
+          "rank": 10
+        },
+        {
+          "text": "a photo of a cassette player",
+          "cosine": 0.0338,
+          "rank": 7
+        },
+        {
+          "text": "a photo of a chain saw",
+          "cosine": 0.0445,
+          "rank": 4
+        },
+        {
+          "text": "a photo of a church",
+          "cosine": 0.2103,
+          "rank": 1
+        },
+        {
+          "text": "a photo of a French horn",
+          "cosine": 0.0413,
+          "rank": 6
+        },
+        {
+          "text": "a photo of a garbage truck",
+          "cosine": 0.0842,
+          "rank": 2
+        },
+        {
+          "text": "a photo of a gas pump",
+          "cosine": 0.0512,
+          "rank": 3
+        },
+        {
+          "text": "a photo of a golf ball",
+          "cosine": 0.0286,
+          "rank": 9
+        },
+        {
+          "text": "a photo of a parachute",
+          "cosine": 0.0444,
+          "rank": 5
+        }
+      ]
+    },
+    {
+      "image": "class5/0.bin",
+      "trueClass": "French horn",
+      "candidateTexts": [
+        {
+          "text": "a photo of a tench, a type of fish",
+          "cosine": 0.0535,
+          "rank": 8
+        },
+        {
+          "text": "a photo of an English springer spaniel, a type of dog",
+          "cosine": 0.0404,
+          "rank": 10
+        },
+        {
+          "text": "a photo of a cassette player",
+          "cosine": 0.0724,
+          "rank": 7
+        },
+        {
+          "text": "a photo of a chain saw",
+          "cosine": 0.0846,
+          "rank": 3
+        },
+        {
+          "text": "a photo of a church",
+          "cosine": 0.0827,
+          "rank": 4
+        },
+        {
+          "text": "a photo of a French horn",
+          "cosine": 0.2362,
+          "rank": 1
+        },
+        {
+          "text": "a photo of a garbage truck",
+          "cosine": 0.0727,
+          "rank": 6
+        },
+        {
+          "text": "a photo of a gas pump",
+          "cosine": 0.0742,
+          "rank": 5
+        },
+        {
+          "text": "a photo of a golf ball",
+          "cosine": 0.049,
+          "rank": 9
+        },
+        {
+          "text": "a photo of a parachute",
+          "cosine": 0.0879,
+          "rank": 2
+        }
+      ]
+    },
+    {
+      "image": "class8/0.bin",
+      "trueClass": "golf ball",
+      "candidateTexts": [
+        {
+          "text": "a photo of a tench, a type of fish",
+          "cosine": 0.0605,
+          "rank": 9
+        },
+        {
+          "text": "a photo of an English springer spaniel, a type of dog",
+          "cosine": 0.0684,
+          "rank": 7
+        },
+        {
+          "text": "a photo of a cassette player",
+          "cosine": 0.083,
+          "rank": 3
+        },
+        {
+          "text": "a photo of a chain saw",
+          "cosine": 0.0785,
+          "rank": 5
+        },
+        {
+          "text": "a photo of a church",
+          "cosine": 0.0481,
+          "rank": 10
+        },
+        {
+          "text": "a photo of a French horn",
+          "cosine": 0.0785,
+          "rank": 4
+        },
+        {
+          "text": "a photo of a garbage truck",
+          "cosine": 0.0769,
+          "rank": 6
+        },
+        {
+          "text": "a photo of a gas pump",
+          "cosine": 0.0609,
+          "rank": 8
+        },
+        {
+          "text": "a photo of a golf ball",
+          "cosine": 0.2786,
+          "rank": 1
+        },
+        {
+          "text": "a photo of a parachute",
+          "cosine": 0.0942,
+          "rank": 2
+        }
+      ]
+    },
+    {
+      "image": "class9/0.bin",
+      "trueClass": "parachute",
+      "candidateTexts": [
+        {
+          "text": "a photo of a tench, a type of fish",
+          "cosine": 0.0359,
+          "rank": 10
+        },
+        {
+          "text": "a photo of an English springer spaniel, a type of dog",
+          "cosine": 0.0433,
+          "rank": 9
+        },
+        {
+          "text": "a photo of a cassette player",
+          "cosine": 0.0522,
+          "rank": 7
+        },
+        {
+          "text": "a photo of a chain saw",
+          "cosine": 0.0849,
+          "rank": 2
+        },
+        {
+          "text": "a photo of a church",
+          "cosine": 0.0488,
+          "rank": 8
+        },
+        {
+          "text": "a photo of a French horn",
+          "cosine": 0.0796,
+          "rank": 4
+        },
+        {
+          "text": "a photo of a garbage truck",
+          "cosine": 0.0661,
+          "rank": 6
+        },
+        {
+          "text": "a photo of a gas pump",
+          "cosine": 0.0816,
+          "rank": 3
+        },
+        {
+          "text": "a photo of a golf ball",
+          "cosine": 0.0722,
+          "rank": 5
+        },
+        {
+          "text": "a photo of a parachute",
+          "cosine": 0.2914,
+          "rank": 1
+        }
+      ]
+    }
+  ],
+  "recommendedConfig": "official_export_vision_fp32_text_int8",
+  "memory": {
+    "processRssBeforeLoadMB": 57.3,
+    "processRssAfterAllMB": 297.2,
+    "note": "包含测试数据/中间张量；单模型常驻内存估算：视觉 fp32 约 50–70MB、文本 int8 约 45–60MB（onnxruntime 内部分配，未在 Android 实测）"
+  },
+  "data": {
+    "dataset": "Imagenette-100 test（doyu/imagenette-224_224_100_test，10 类 × 10 张，224×224）",
+    "images": 100,
+    "classes": [
+      {
+        "index": 0,
+        "name": "tench",
+        "enPrompt": "a photo of a tench, a type of fish",
+        "cnPrompt": "丁鱥（鱼）"
+      },
+      {
+        "index": 1,
+        "name": "English springer",
+        "enPrompt": "a photo of an English springer spaniel, a type of dog",
+        "cnPrompt": "英国史宾格犬"
+      },
+      {
+        "index": 2,
+        "name": "cassette player",
+        "enPrompt": "a photo of a cassette player",
+        "cnPrompt": "磁带播放机"
+      },
+      {
+        "index": 3,
+        "name": "chain saw",
+        "enPrompt": "a photo of a chain saw",
+        "cnPrompt": "电锯"
+      },
+      {
+        "index": 4,
+        "name": "church",
+        "enPrompt": "a photo of a church",
+        "cnPrompt": "教堂"
+      },
+      {
+        "index": 5,
+        "name": "French horn",
+        "enPrompt": "a photo of a French horn",
+        "cnPrompt": "法国号"
+      },
+      {
+        "index": 6,
+        "name": "garbage truck",
+        "enPrompt": "a photo of a garbage truck",
+        "cnPrompt": "垃圾车"
+      },
+      {
+        "index": 7,
+        "name": "gas pump",
+        "enPrompt": "a photo of a gas pump",
+        "cnPrompt": "加油机"
+      },
+      {
+        "index": 8,
+        "name": "golf ball",
+        "enPrompt": "a photo of a golf ball",
+        "cnPrompt": "高尔夫球"
+      },
+      {
+        "index": 9,
+        "name": "parachute",
+        "enPrompt": "a photo of a parachute",
+        "cnPrompt": "降落伞"
+      }
+    ],
+    "note": "图片原始存储为 NCHW float32（ImageNet 均值方差归一化），评测前还原为 RGB uint8 再按 MobileCLIP 预处理（短边 256 双线性 + 中心裁切 256 + /255，无均值方差归一化）"
+  }
+}

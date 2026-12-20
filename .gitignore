@@ -1,0 +1,16 @@
+﻿.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.gradle/
+local.properties
+*.keystore
+*.jks
+*.apk
+*.aab
+android/build/
+android/.gradle/
+android/.kotlin/
+android/app/build/
+__pycache__/
+*.pyc

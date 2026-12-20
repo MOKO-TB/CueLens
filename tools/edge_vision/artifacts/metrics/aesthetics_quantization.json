@@ -1,0 +1,68 @@
+{
+  "file": "aesthetics_int8.onnx",
+  "bytes": 30988,
+  "op_types": {
+    "QuantizeLinear": 8,
+    "DequantizeLinear": 16,
+    "Conv": 3,
+    "Relu": 3,
+    "GlobalAveragePool": 1,
+    "Flatten": 1,
+    "Gemm": 1,
+    "Sigmoid": 1
+  },
+  "initializer_dtype_counts": {
+    "2": 8,
+    "1": 16,
+    "3": 8,
+    "6": 8
+  },
+  "quantize_linear_nodes": 8,
+  "opset": [
+    {
+      "domain": "",
+      "version": 17
+    },
+    {
+      "domain": "com.microsoft.nchwc",
+      "version": 1
+    },
+    {
+      "domain": "ai.onnx.ml",
+      "version": 5
+    },
+    {
+      "domain": "ai.onnx.training",
+      "version": 1
+    },
+    {
+      "domain": "ai.onnx.preview",
+      "version": 1
+    },
+    {
+      "domain": "ai.onnx.preview.training",
+      "version": 1
+    },
+    {
+      "domain": "com.microsoft.experimental",
+      "version": 1
+    },
+    {
+      "domain": "com.microsoft",
+      "version": 1
+    },
+    {
+      "domain": "org.pytorch.aten",
+      "version": 1
+    }
+  ],
+  "ir_version": 8,
+  "producer": "onnx.quantize 0.1.0",
+  "inputs": [
+    "input"
+  ],
+  "outputs": [
+    "score01"
+  ],
+  "unsupported_note": "端侧 OnnxMiniRuntime 仅执行受限算子集；加载时会显式校验算子白名单，不支持即回退。"
+}

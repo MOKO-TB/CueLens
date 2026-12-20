@@ -1,0 +1,308 @@
+package com.cuelens.app.cloud
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.media.MediaCodec
+import android.media.MediaCodecList
+import android.media.MediaCodecInfo
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import com.cuelens.app.data.ClipEntity
+import com.cuelens.app.data.CueDatabase
+import com.cuelens.app.util.ThumbnailManager
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.io.File
+import kotlin.math.roundToInt
+
+/**
+ * 首次启动/项目页一键安装演示工程。视频由 Canvas + MediaCodec 在本地实时生成，
+ * 不读取相册、不访问网络，不使用任何外部版权画面。
+ */
+object DemoProjectInstaller {
+    private const val WIDTH = 640
+    private const val HEIGHT = 360
+    private const val FPS = 12
+    private const val DURATION_MS = DemoProjectFactory.CLIP_DURATION_MS
+    private const val BITRATE = 1_200_000
+    private val installMutex = Mutex()
+
+    suspend fun ensureFirstLaunchDemo(context: Context): Long? {
+        val dao = CueDatabase.getInstance(context).cueDao()
+        val existing = dao.getAllProjectsOnce().firstOrNull { it.isDemoData }
+        if (existing != null) return existing.id
+        if (dao.getAllProjectsOnce().isNotEmpty()) return null
+        return install(context)
+    }
+
+    suspend fun install(context: Context): Long = installMutex.withLock {
+        installLocked(context)
+    }
+
+    /**
+     * 时间胶囊面板的「载入演示时间胶囊素材」：复用已生成的 5 段演示视频（不新增编码 / 不读相册 / 不联网），
+     * 写入 1 个独立的演示历史素材工程（9 段片段，覆盖去年今日 / 本学期 / 同店二刷 / 旅行重温）。
+     * 全部记录 isDemoData=true 且带「演示数据」标记；仅在用户主动点击时调用。
+     */
+    suspend fun installTimeCapsuleDemo(context: Context): Long = installMutex.withLock {
+        val dao = CueDatabase.getInstance(context).cueDao()
+        dao.getAllProjectsOnce()
+            .firstOrNull { it.title == DemoProjectFactory.TIME_CAPSULE_DEMO_TITLE }
+            ?.let { return@withLock it.id }
+
+        val existingBase = dao.getAllProjectsOnce()
+            .firstOrNull { it.isDemoData && it.title != DemoProjectFactory.TIME_CAPSULE_DEMO_TITLE }
+        var videos: List<ClipEntity> = if (existingBase != null) {
+            dao.getClipsForProject(existingBase.id).filter { it.filePath.isNotBlank() && File(it.filePath).exists() }
+        } else {
+            emptyList()
+        }
+        if (videos.isEmpty()) {
+            val baseId = installLocked(context)
+            videos = dao.getClipsForProject(baseId).filter { it.filePath.isNotBlank() && File(it.filePath).exists() }
+        }
+        if (videos.isEmpty()) {
+            throw IllegalStateException("未找到可用的演示视频文件，请稍后重试")
+        }
+
+        val seed = DemoProjectFactory.buildTimeCapsuleDemoSeed(projectId = 0L)
+        val projectId = dao.insertProject(seed.project)
+        seed.clips.forEachIndexed { index, clip ->
+            val src = videos[seed.sourceSceneIndices.getOrElse(index) { index } % videos.size]
+            val thumb = src.thumbnailPath.ifBlank {
+                ThumbnailManager.generateThumbnail(context, src.filePath).orEmpty()
+            }
+            dao.insertClip(
+                clip.copy(
+                    projectId = projectId,
+                    filePath = src.filePath,
+                    thumbnailPath = thumb
+                )
+            )
+        }
+        return projectId
+    }
+
+    private suspend fun installLocked(context: Context): Long {
+        val dao = CueDatabase.getInstance(context).cueDao()
+        dao.getAllProjectsOnce().firstOrNull { it.isDemoData }?.let { return it.id }
+        val seed = DemoProjectFactory.buildSeed(0L)
+        val dir = File(context.filesDir, "demo_clips").apply { if (!exists()) mkdirs() }
+        val videoFiles = seed.clips.mapIndexed { index, clip ->
+            File(dir, "demo_${index + 1}_${clip.shotType.lowercase()}.mp4").also { outFile ->
+                if (!outFile.exists() || outFile.length() < 4_096L) {
+                    renderDemoVideo(outFile, index)
+                }
+            }
+        }
+        val projectId = dao.insertProject(seed.project)
+        val seedWithId = DemoProjectFactory.buildSeed(projectId)
+        dao.insertSlots(seedWithId.slots)
+        val insertedSlots = dao.getSlots(projectId)
+        val clipIds = mutableListOf<Long>()
+        seedWithId.clips.forEachIndexed { index, clip ->
+            val outFile = videoFiles[index]
+            val slotId = insertedSlots.getOrNull(index)?.id
+            val insertedId = dao.insertClip(
+                clip.copy(
+                    slotId = slotId,
+                    filePath = outFile.absolutePath,
+                    thumbnailPath = ThumbnailManager.generateThumbnail(context, outFile.absolutePath).orEmpty()
+                )
+            )
+            clipIds.add(insertedId)
+        }
+        val facts = DemoProjectFactory.materializeFacts(projectId, clipIds)
+        dao.insertFactChecks(facts)
+        return projectId
+    }
+
+    private fun renderDemoVideo(outFile: File, sceneIndex: Int) {
+        val preferredMime = pickVideoMime()
+        if (preferredMime != MediaFormat.MIMETYPE_VIDEO_AVC) {
+            val ok = runCatching { renderWithMime(outFile, sceneIndex, preferredMime) }.isSuccess
+            if (ok) return
+            // 部分设备虽声明 HEVC 编码器但 640×360 低分辨率不支持，自动回退到 AVC。
+            if (outFile.exists()) outFile.delete()
+        }
+        renderWithMime(outFile, sceneIndex, MediaFormat.MIMETYPE_VIDEO_AVC)
+    }
+
+    private fun pickVideoMime(): String = runCatching {
+        val hasHevcEncoder = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any {
+            it.isEncoder && it.isHardwareAccelerated &&
+                it.supportedTypes.any { type -> type.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true) }
+        }
+        if (hasHevcEncoder) MediaFormat.MIMETYPE_VIDEO_HEVC else MediaFormat.MIMETYPE_VIDEO_AVC
+    }.getOrDefault(MediaFormat.MIMETYPE_VIDEO_AVC)
+
+    private fun renderWithMime(outFile: File, sceneIndex: Int, mime: String) {
+        val format = MediaFormat.createVideoFormat(mime, WIDTH, HEIGHT).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, BITRATE)
+            setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
+        }
+        val codec = MediaCodec.createEncoderByType(mime)
+        if (outFile.exists()) outFile.delete()
+        val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        var trackIndex = -1
+        val muxerLifecycle = DemoMuxerLifecycle()
+        val bufferInfo = MediaCodec.BufferInfo()
+        val frameCount = (DURATION_MS / 1000.0 * FPS).roundToInt()
+        val colors = listOf(
+            intArrayOf(0xFF24475C.toInt(), 0xFFE7B87B.toInt()),
+            intArrayOf(0xFF5A4034.toInt(), 0xFFD9A566.toInt()),
+            intArrayOf(0xFF7A5C45.toInt(), 0xFFE9D5B5.toInt()),
+            intArrayOf(0xFF6B4230.toInt(), 0xFFF4E5CC.toInt()),
+            intArrayOf(0xFF3C4B57.toInt(), 0xFFD6B58A.toInt())
+        )
+        val onTrackStarted: (Int) -> Unit = { index ->
+            trackIndex = index
+            if (muxerLifecycle.attachTrack(index)) {
+                muxer.start()
+            }
+        }
+        try {
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val surface = codec.createInputSurface()
+            codec.start()
+            for (frame in 0 until frameCount) {
+                val canvas = surface.lockCanvas(null)
+                drawScene(canvas, sceneIndex, frame, frameCount, colors[sceneIndex % colors.size])
+                surface.unlockCanvasAndPost(canvas)
+                drainEncoder(codec, muxer, bufferInfo, trackIndex, onTrackStarted, endOfStream = false)
+                Thread.sleep(1000L / FPS)
+            }
+            codec.signalEndOfInputStream()
+            drainEncoder(codec, muxer, bufferInfo, trackIndex, onTrackStarted, endOfStream = true)
+        } finally {
+            runCatching { codec.stop() }
+            runCatching { codec.release() }
+            if (muxerLifecycle.isStarted) runCatching { muxer.stop() }
+            runCatching { muxer.release() }
+        }
+    }
+
+    private fun drawScene(
+        canvas: Canvas,
+        scene: Int,
+        frame: Int,
+        total: Int,
+        palette: IntArray
+    ) {
+        val t = frame.toFloat() / total.coerceAtLeast(1)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        canvas.drawColor(palette[0])
+        when (scene) {
+            0 -> { // 虚构街角建筑、窗户与路灯
+                paint.color = Color.rgb(233, 216, 187)
+                canvas.drawRect(90f, 100f, 490f, 300f, paint)
+                paint.color = Color.rgb(91, 66, 52)
+                canvas.drawRect(140f, 150f, 240f, 245f, paint)
+                canvas.drawRect(290f, 150f, 430f, 245f, paint)
+                paint.color = Color.rgb(239, 190, 110)
+                canvas.drawRect(150f, 160f, 230f, 235f, paint)
+                canvas.drawRect(300f, 160f, 420f, 235f, paint)
+                paint.color = Color.rgb(54, 58, 60)
+                canvas.drawRect(535f, 75f, 545f, 310f, paint)
+                canvas.drawCircle(540f, 70f, 16f, paint)
+            }
+            1 -> { // 遮挡转场
+                paint.color = Color.rgb(73, 49, 37)
+                canvas.drawRect(0f, 0f, 170f + t * 440f, HEIGHT.toFloat(), paint)
+                paint.color = Color.rgb(236, 204, 156)
+                canvas.drawRect(180f + t * 440f, 130f, 270f + t * 440f, 240f, paint)
+            }
+            2 -> { // 桌面与杯子中景
+                paint.color = Color.rgb(111, 79, 55)
+                canvas.drawRect(0f, 210f, WIDTH.toFloat(), HEIGHT.toFloat(), paint)
+                paint.color = Color.rgb(238, 222, 193)
+                canvas.drawCircle(320f, 215f, 105f, paint)
+                paint.color = Color.rgb(96, 60, 39)
+                canvas.drawCircle(320f, 210f, 48f, paint)
+                paint.color = Color.rgb(247, 235, 211)
+                canvas.drawCircle(320f, 205f, 34f, paint)
+            }
+            3 -> { // 咖啡拉花特写
+                paint.color = Color.rgb(230, 211, 180)
+                canvas.drawCircle(320f, 180f, 150f, paint)
+                paint.color = Color.rgb(109, 66, 37)
+                canvas.drawCircle(320f, 180f, 122f, paint)
+                paint.color = Color.rgb(246, 229, 201)
+                canvas.drawCircle(320f, 180f, 105f, paint)
+                paint.strokeWidth = 8f
+                paint.style = Paint.Style.STROKE
+                for (i in 0..4) {
+                    canvas.drawArc(245f, 110f + i * 8f, 395f, 250f - i * 8f, 10f, 160f, false, paint)
+                }
+            }
+            else -> { // 口述卡片与波形
+                paint.color = Color.rgb(239, 224, 198)
+                canvas.drawCircle(320f, 155f, 70f, paint)
+                paint.color = Color.rgb(72, 88, 94)
+                canvas.drawRect(110f, 255f, 530f, 295f, paint)
+                paint.color = Color.rgb(232, 179, 102)
+                for (i in 0 until 24) {
+                    val amp = 8f + 28f * kotlin.math.abs(kotlin.math.sin((frame + i * 3) * 0.35)).toFloat()
+                    canvas.drawRoundRect(145f + i * 15f, 275f - amp / 2, 153f + i * 15f, 275f + amp / 2, 3f, 3f, paint)
+                }
+            }
+        }
+        // 始终显示演示标识，避免录屏/导出被误认真实素材。
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(210, 20, 25, 30)
+        canvas.drawRect(14f, 14f, 206f, 46f, paint)
+        paint.color = Color.WHITE
+        paint.textSize = 18f
+        canvas.drawText("演示数据 · 程序生成", 24f, 36f, paint)
+        paint.color = Color.argb(150, 20, 25, 30)
+        val labelRect = Rect(14, HEIGHT - 46, 245, HEIGHT - 14)
+        canvas.drawRect(labelRect, paint)
+        paint.color = Color.WHITE
+        paint.textSize = 14f
+        canvas.drawText("镜头 ${scene + 1}/5 · ${(t * 100).roundToInt()}%", 24f, HEIGHT - 24f, paint)
+    }
+
+    private fun drainEncoder(
+        codec: MediaCodec,
+        muxer: MediaMuxer,
+        info: MediaCodec.BufferInfo,
+        currentTrackIndex: Int,
+        onTrackStarted: (Int) -> Unit,
+        endOfStream: Boolean
+    ) {
+        var track = currentTrackIndex
+        var muxerRunning = track >= 0
+        var guard = 0
+        while (guard++ < 500) {
+            val outIndex = codec.dequeueOutputBuffer(info, if (endOfStream) 10_000L else 0L)
+            if (outIndex == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                if (!endOfStream || (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0)) return
+                continue
+            }
+            if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                track = muxer.addTrack(codec.outputFormat)
+                // muxer.start() 统一由 onTrackStarted 回调执行且只执行一次，避免重复启动抛异常。
+                onTrackStarted(track)
+                muxerRunning = true
+                continue
+            }
+            if (outIndex >= 0) {
+                val buffer = codec.getOutputBuffer(outIndex)
+                if (buffer != null && info.size > 0 && track >= 0 && muxerRunning &&
+                    info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0
+                ) {
+                    buffer.position(info.offset)
+                    buffer.limit(info.offset + info.size)
+                    muxer.writeSampleData(track, buffer, info)
+                }
+                codec.releaseOutputBuffer(outIndex, false)
+                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
+            }
+        }
+    }
+}
