@@ -14,4 +14,8 @@
     <string name="widget_label_story">CueLens 章节金句</string>
     <string name="widget_label_insights">CueLens 遥测评测</string>
     <string name="widget_config_label">配置 CueLens 小组件</string>
+    <string name="shortcut_quick_shoot">随拍</string>
+    <string name="shortcut_pro_camera">专业模式</string>
+    <string name="shortcut_album">语义相册</string>
+    <string name="tile_quick_shoot">CueLens 随拍</string>
 </resources>

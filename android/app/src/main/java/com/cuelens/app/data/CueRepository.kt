@@ -2,6 +2,10 @@ package com.cuelens.app.data
 
 import android.content.Context
 import android.net.Uri
+import com.cuelens.app.bundle.BundleImportResult
+import com.cuelens.app.bundle.ProjectBundleCodec
+import com.cuelens.app.bundle.ProjectBundleManager
+import com.cuelens.app.bundle.ProjectBundleSnapshot
 import com.cuelens.app.capsule.TimeCapsuleNaming
 import com.cuelens.app.cloud.PhotoMotionClipRenderer
 import com.cuelens.app.fact.FactConflictEngine
@@ -388,6 +392,112 @@ class CueRepository(context: Context) {
     suspend fun getAllClipsOnce(): List<ClipEntity> = dao.getAllClipsOnce()
 
     suspend fun getAllProjectsOnce(): List<ProjectEntity> = dao.getAllProjectsOnce()
+
+    suspend fun updateClipsBatch(clips: List<ClipEntity>) {
+        if (clips.isNotEmpty()) {
+            dao.updateClips(clips)
+        }
+    }
+
+    suspend fun insertClipDirect(clip: ClipEntity): Long = dao.insertClip(clip)
+
+    /**
+     * 导出单个工程的完整 8 表快照（供 `.cuelens.zip` 便携工程包使用）。
+     */
+    suspend fun exportProjectDataSnapshot(projectId: Long): ProjectBundleSnapshot? {
+        val project = dao.getProject(projectId) ?: return null
+        return ProjectBundleSnapshot(
+            project = project,
+            slots = dao.getSlots(projectId),
+            clips = dao.getClipsForProject(projectId),
+            factChecks = dao.getFactChecks(projectId),
+            motionOverlays = dao.getMotionOverlays(projectId),
+            sfxEvents = dao.getSfxEvents(projectId),
+            subtitleCues = dao.getSubtitleCues(projectId),
+            timelineVersions = dao.getTimelineVersions(projectId)
+        )
+    }
+
+    /**
+     * 将校验通过的 `.cuelens.zip` 导入为全新独立工程，并完成全部外键重映射与媒体路径回填。
+     */
+    suspend fun importProjectFromBundle(
+        payload: ProjectBundleManager.VerifiedBundlePayload
+    ): BundleImportResult {
+        val snap = payload.snapshot
+        val now = System.currentTimeMillis()
+        val mediaMap = payload.extractedMediaByName
+
+        var restoredMedia = 0
+        var missingMedia = 0
+        fun resolveMediaPath(rel: String): String {
+            if (rel.isBlank()) return ""
+            val clean = ProjectBundleCodec.toRelativeMediaName(rel)
+            val file = mediaMap[clean]
+            return if (file != null && file.exists()) {
+                restoredMedia++
+                file.absolutePath
+            } else {
+                missingMedia++
+                ""
+            }
+        }
+
+        val newProjectId = dao.insertProject(
+            snap.project.copy(
+                id = 0L,
+                title = "${snap.project.title} (导入)",
+                customBgmPath = resolveMediaPath(snap.project.customBgmPath),
+                createdAt = now,
+                updatedAt = now,
+                lastExportPath = null
+            )
+        )
+
+        val slotIdMap = mutableMapOf<Long, Long>()
+        for (slot in snap.slots) {
+            val insertedId = dao.insertSlot(slot.copy(id = 0L, projectId = newProjectId))
+            slotIdMap[slot.id] = insertedId
+        }
+
+        val clipIdMap = mutableMapOf<Long, Long>()
+        for (clip in snap.clips) {
+            val resolvedFile = resolveMediaPath(clip.filePath)
+            val resolvedThumb = resolveMediaPath(clip.thumbnailPath)
+            val resolvedVo = resolveMediaPath(clip.voiceoverPath)
+            val insertedId = dao.insertClip(
+                clip.copy(
+                    id = 0L,
+                    projectId = newProjectId,
+                    slotId = clip.slotId?.let { slotIdMap[it] },
+                    filePath = resolvedFile,
+                    thumbnailPath = resolvedThumb,
+                    voiceoverPath = resolvedVo
+                )
+            )
+            clipIdMap[clip.id] = insertedId
+        }
+
+        val remapped = ProjectBundleCodec.remapIdsForImport(
+            snapshot = snap,
+            newProjectId = newProjectId,
+            slotIdMap = slotIdMap,
+            clipIdMap = clipIdMap
+        )
+        if (remapped.factChecks.isNotEmpty()) dao.insertFactChecks(remapped.factChecks)
+        if (remapped.motionOverlays.isNotEmpty()) dao.insertMotionOverlays(remapped.motionOverlays)
+        if (remapped.sfxEvents.isNotEmpty()) dao.insertSfxEvents(remapped.sfxEvents)
+        if (remapped.subtitleCues.isNotEmpty()) dao.insertSubtitleCues(remapped.subtitleCues)
+        remapped.timelineVersions.forEach { dao.insertTimelineVersion(it) }
+
+        return BundleImportResult(
+            newProjectId = newProjectId,
+            projectTitle = "${snap.project.title} (导入)",
+            counts = ProjectBundleCodec.buildCounts(remapped),
+            restoredMediaCount = restoredMedia,
+            missingMediaCount = missingMedia
+        )
+    }
 
     fun observeTimelineVersions(projectId: Long): Flow<List<TimelineVersionEntity>> =
         dao.observeTimelineVersions(projectId)

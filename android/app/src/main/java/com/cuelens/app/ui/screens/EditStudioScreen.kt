@@ -167,7 +167,24 @@ import com.cuelens.app.highlight.formatEventTime
 import com.cuelens.app.ui.ActiveChapters
 import com.cuelens.app.ui.SoundHighlightUiState
 import com.cuelens.app.ui.StoryArcLocateRequest
+import com.cuelens.app.audio.AmbienceBedType
+import com.cuelens.app.besttake.BestTakeEngine
+import com.cuelens.app.besttake.BestTakeReport
+import com.cuelens.app.branding.ExportBrandingConfig
+import com.cuelens.app.history.HistorySummaryItem
+import com.cuelens.app.jumpcut.JumpCutProjectSummary
+import com.cuelens.app.preset.RecipePreset
+import com.cuelens.app.reframe.ReframeMode
+import com.cuelens.app.storydoc.AdaptiveBgmMood
+import com.cuelens.app.storydoc.StoryDocPlan
+import com.cuelens.app.ui.components.BestTakeCard
+import com.cuelens.app.ui.components.BrandingAndAmbienceCard
 import com.cuelens.app.ui.components.ChapterListCard
+import com.cuelens.app.ui.components.CueLineIcons
+import com.cuelens.app.ui.components.JumpCutCard
+import com.cuelens.app.ui.components.RecipePresetCard
+import com.cuelens.app.ui.components.SmartReframeCard
+import com.cuelens.app.ui.components.UndoRedoHistoryBar
 import com.cuelens.app.ui.components.PerspectiveCoStoryCard
 import com.cuelens.app.ui.components.StyleDnaCard
 import com.cuelens.app.perspective.ContributorSummary
@@ -291,7 +308,21 @@ data class EditStudioUiState(
     /** 同行多视角共创（纯规则编排，非 AI 模型）。 */
     val contributors: List<ContributorSummary> = emptyList(),
     val isDerivingPerspectives: Boolean = false,
-    val perspectiveMessage: String? = null
+    val perspectiveMessage: String? = null,
+    /** 连拍去重与最佳一条报告（纯规则 + 24维余弦相似度，非 AI 模型）。 */
+    val bestTakeReport: BestTakeReport = BestTakeEngine.analyzeProject(emptyList()),
+    val storyDocMessage: String? = null,
+    val jumpCutSummary: JumpCutProjectSummary? = null,
+    val isAnalyzingJumpCut: Boolean = false,
+    val reframeMode: ReframeMode = ReframeMode.AUTO_SUBJECT,
+    val reframeSummary: String = "",
+    val canRedo: Boolean = false,
+    val undoCount: Int = 0,
+    val redoCount: Int = 0,
+    val historySummaries: List<HistorySummaryItem> = emptyList(),
+    val brandingConfig: ExportBrandingConfig = ExportBrandingConfig(),
+    val activeAmbience: AmbienceBedType = AmbienceBedType.OFF,
+    val recipePresets: List<RecipePreset> = emptyList()
 )
 
 class EditStudioActions(
@@ -440,6 +471,20 @@ class EditStudioActions(
     val onAssignAlternatingCompanionTags: () -> Unit = {},
     val onDerivePerspectives: () -> Unit = {},
     val onDismissPerspectiveMessage: () -> Unit = {},
+    val onPickBestTake: (Int, Long) -> Unit = { _, _ -> },
+    val onApplyBestTakeSlimming: () -> Unit = {},
+    val onApplyStoryDocPlan: (StoryDocPlan) -> Unit = {},
+    val onGenerateAdaptiveBgm: (AdaptiveBgmMood, Long) -> Unit = { _, _ -> },
+    val onDismissStoryDocMessage: () -> Unit = {},
+    val onRunJumpCut: (Long) -> Unit = {},
+    val onSelectReframeMode: (ReframeMode) -> Unit = {},
+    val onRedoCut: () -> Unit = {},
+    val onJumpHistory: (Int) -> Unit = {},
+    val onUpdateBranding: (ExportBrandingConfig) -> Unit = {},
+    val onSelectAmbience: (AmbienceBedType) -> Unit = {},
+    val onApplyRecipePreset: (RecipePreset) -> Unit = {},
+    val onSaveCurrentPreset: () -> Unit = {},
+    val onCoverSavedMessage: (String) -> Unit = {},
     val onGoCamera: () -> Unit
 )
 
@@ -459,6 +504,8 @@ private class EditStudioSessionState {
     var showShareReview by mutableStateOf(false)
     var showVersionCompare by mutableStateOf(false)
     var showTravelogueDialog by mutableStateOf(false)
+    var showStoryDocDialog by mutableStateOf(false)
+    var showCoverStudioDialog by mutableStateOf(false)
 
     // 导出前门禁：待同意的操作是否为批量导出 / 未核对事实确认后是否走批量导出
     var pendingPrivacyIsBatch by mutableStateOf(false)
@@ -831,7 +878,11 @@ private fun EditStudioTabletWorkspace(
 
                 if (state.isCreatingCreativeClip) {
                     StudioPill(onClick = {}, containerColor = CueColors.TintLavenderSoft, horizontalPadding = 12.dp, verticalPadding = 4.dp) {
-                        Text("✨ 正在端侧渲染风格化动态定格卡...", fontSize = 11.sp, color = Color(0xFF7C3AED), fontWeight = FontWeight.SemiBold)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(CueLineIcons.AiTune, contentDescription = null, tint = Color(0xFF7C3AED), modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("正在端侧渲染风格化动态定格卡...", fontSize = 11.sp, color = Color(0xFF7C3AED), fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
@@ -953,6 +1004,72 @@ private fun EditStudioTabletWorkspace(
                             }
                             item {
                                 EditMulticamSection(state = state, actions = actions)
+                            }
+                            item {
+                                BestTakeCard(
+                                    report = state.bestTakeReport,
+                                    onApplySlimming = actions.onApplyBestTakeSlimming,
+                                    onPickTake = actions.onPickBestTake
+                                )
+                            }
+                            item {
+                                UndoRedoHistoryBar(
+                                    canUndo = state.canUndo,
+                                    canRedo = state.canRedo,
+                                    undoCount = state.undoCount,
+                                    redoCount = state.redoCount,
+                                    entries = state.historySummaries,
+                                    onUndo = actions.onUndoCut,
+                                    onRedo = actions.onRedoCut,
+                                    onJumpToIndex = actions.onJumpHistory
+                                )
+                            }
+                            item {
+                                JumpCutCard(
+                                    summary = state.jumpCutSummary,
+                                    isAnalyzing = state.isAnalyzingJumpCut,
+                                    onAnalyzeAndApply = actions.onRunJumpCut
+                                )
+                            }
+                            item {
+                                SmartReframeCard(
+                                    activeMode = state.reframeMode,
+                                    summaryText = state.reframeSummary,
+                                    onSelectMode = actions.onSelectReframeMode
+                                )
+                            }
+                            item {
+                                BrandingAndAmbienceCard(
+                                    brandingConfig = state.brandingConfig,
+                                    activeAmbience = state.activeAmbience,
+                                    onUpdateBranding = actions.onUpdateBranding,
+                                    onSelectAmbience = actions.onSelectAmbience,
+                                    onOpenCoverStudio = { session.showCoverStudioDialog = true }
+                                )
+                            }
+                            item {
+                                RecipePresetCard(
+                                    presets = state.recipePresets,
+                                    onApplyPreset = actions.onApplyRecipePreset,
+                                    onSaveCurrentAsPreset = actions.onSaveCurrentPreset
+                                )
+                            }
+                            item {
+                                CueTonalButton(
+                                    text = "故事稿重排 · J/L-Cut 与四幕配乐",
+                                    onClick = { session.showStoryDocDialog = true },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (!state.storyDocMessage.isNullOrBlank()) {
+                                item {
+                                    CueStatusBanner(
+                                        message = state.storyDocMessage,
+                                        status = CueStatus.INFO,
+                                        actionLabel = "知道了",
+                                        onAction = actions.onDismissStoryDocMessage
+                                    )
+                                }
                             }
                             item {
                                 PerspectiveCoStoryCard(
@@ -1302,7 +1419,11 @@ private fun EditStudioPhoneWorkspace(
 
             if (state.isCreatingCreativeClip) {
                 StudioPill(onClick = {}, containerColor = CueColors.TintLavenderSoft, horizontalPadding = 12.dp, verticalPadding = 5.dp) {
-                    Text("✨ 正在端侧渲染风格化动态定格卡...", fontSize = 11.sp, color = Color(0xFF7C3AED), fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(CueLineIcons.AiTune, contentDescription = null, tint = Color(0xFF7C3AED), modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text("正在端侧渲染风格化动态定格卡...", fontSize = 11.sp, color = Color(0xFF7C3AED), fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -1399,6 +1520,72 @@ private fun EditStudioPhoneWorkspace(
                     }
                     item {
                         EditMulticamSection(state = state, actions = actions)
+                    }
+                    item {
+                        BestTakeCard(
+                            report = state.bestTakeReport,
+                            onApplySlimming = actions.onApplyBestTakeSlimming,
+                            onPickTake = actions.onPickBestTake
+                        )
+                    }
+                    item {
+                        UndoRedoHistoryBar(
+                            canUndo = state.canUndo,
+                            canRedo = state.canRedo,
+                            undoCount = state.undoCount,
+                            redoCount = state.redoCount,
+                            entries = state.historySummaries,
+                            onUndo = actions.onUndoCut,
+                            onRedo = actions.onRedoCut,
+                            onJumpToIndex = actions.onJumpHistory
+                        )
+                    }
+                    item {
+                        JumpCutCard(
+                            summary = state.jumpCutSummary,
+                            isAnalyzing = state.isAnalyzingJumpCut,
+                            onAnalyzeAndApply = actions.onRunJumpCut
+                        )
+                    }
+                    item {
+                        SmartReframeCard(
+                            activeMode = state.reframeMode,
+                            summaryText = state.reframeSummary,
+                            onSelectMode = actions.onSelectReframeMode
+                        )
+                    }
+                    item {
+                        BrandingAndAmbienceCard(
+                            brandingConfig = state.brandingConfig,
+                            activeAmbience = state.activeAmbience,
+                            onUpdateBranding = actions.onUpdateBranding,
+                            onSelectAmbience = actions.onSelectAmbience,
+                            onOpenCoverStudio = { session.showCoverStudioDialog = true }
+                        )
+                    }
+                    item {
+                        RecipePresetCard(
+                            presets = state.recipePresets,
+                            onApplyPreset = actions.onApplyRecipePreset,
+                            onSaveCurrentAsPreset = actions.onSaveCurrentPreset
+                        )
+                    }
+                    item {
+                        CueTonalButton(
+                            text = "故事稿重排 · J/L-Cut 与四幕配乐",
+                            onClick = { session.showStoryDocDialog = true },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (!state.storyDocMessage.isNullOrBlank()) {
+                        item {
+                            CueStatusBanner(
+                                message = state.storyDocMessage,
+                                status = CueStatus.INFO,
+                                actionLabel = "知道了",
+                                onAction = actions.onDismissStoryDocMessage
+                            )
+                        }
                     }
                     item {
                         PerspectiveCoStoryCard(
@@ -2461,6 +2648,25 @@ private fun EditStudioDialogs(
             onRemoveExisting = actions.onRemoveTravelogue,
             onDismissMessage = actions.onDismissTravelogueMessage,
             onDismiss = { session.showTravelogueDialog = false }
+        )
+    }
+
+    if (session.showStoryDocDialog) {
+        StoryDocDialog(
+            clips = state.clips,
+            onApplyStoryDoc = actions.onApplyStoryDocPlan,
+            onGenerateAdaptiveBgm = actions.onGenerateAdaptiveBgm,
+            onDismiss = { session.showStoryDocDialog = false }
+        )
+    }
+
+    if (session.showCoverStudioDialog) {
+        CoverStudioDialog(
+            initialTitle = state.project?.title.orEmpty(),
+            initialSubtitle = state.project?.userIntent.orEmpty(),
+            clips = state.clips,
+            onSaved = actions.onCoverSavedMessage,
+            onDismiss = { session.showCoverStudioDialog = false }
         )
     }
 
@@ -4821,15 +5027,24 @@ private fun OpenFilmCompactAiCard(
                 minHeight = 36.dp,
                 minTouchTarget = true
             ) {
-                Text(
-                    text = "🌐 全片编排",
-                    fontSize = CueTypography.noteSize,
-                    lineHeight = CueTypography.noteLine,
-                    fontWeight = if (!targetPointClipOnly) FontWeight.Bold else FontWeight.Normal,
-                    color = if (!targetPointClipOnly) CueColors.OnInkPrimary else CueColors.InkSecondary,
-                    maxLines = 1,
-                    softWrap = false
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = CueLineIcons.FullTimeline,
+                        contentDescription = null,
+                        tint = if (!targetPointClipOnly) CueColors.OnInkPrimary else CueColors.InkSecondary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "全片编排",
+                        fontSize = CueTypography.noteSize,
+                        lineHeight = CueTypography.noteLine,
+                        fontWeight = if (!targetPointClipOnly) FontWeight.Bold else FontWeight.Normal,
+                        color = if (!targetPointClipOnly) CueColors.OnInkPrimary else CueColors.InkSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
             val clipLabel = selectedClip?.let { "#${it.timelineOrder + 1}" } ?: "未选"
             StudioPill(
@@ -4842,15 +5057,24 @@ private fun OpenFilmCompactAiCard(
                 minHeight = 36.dp,
                 minTouchTarget = true
             ) {
-                Text(
-                    text = "🎯 仅改片段 $clipLabel",
-                    fontSize = CueTypography.noteSize,
-                    lineHeight = CueTypography.noteLine,
-                    fontWeight = if (targetPointClipOnly) FontWeight.Bold else FontWeight.Normal,
-                    color = if (targetPointClipOnly) CueColors.OnInkPrimary else CueColors.InkSecondary,
-                    maxLines = 1,
-                    softWrap = false
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = CueLineIcons.TargetClip,
+                        contentDescription = null,
+                        tint = if (targetPointClipOnly) CueColors.OnInkPrimary else CueColors.InkSecondary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "仅改片段 $clipLabel",
+                        fontSize = CueTypography.noteSize,
+                        lineHeight = CueTypography.noteLine,
+                        fontWeight = if (targetPointClipOnly) FontWeight.Bold else FontWeight.Normal,
+                        color = if (targetPointClipOnly) CueColors.OnInkPrimary else CueColors.InkSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
 

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -92,6 +93,18 @@ class MainActivity : ComponentActivity() {
     private var widgetProCameraNonce by mutableIntStateOf(0)
     /** 需要等主界面数据就绪后再执行的组件请求（槽位补拍锁定、弹层类跳转）；消费后由 CueLensRoot 清空。 */
     private var pendingWidgetRequest by mutableStateOf<WidgetLaunchRequest?>(null)
+    /** 仅当处于取景页且开启盲操时注册；返回 true 拦截音量键。 */
+    private var cameraBlindKeyHandler: ((Int) -> Boolean)? = null
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if ((keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) &&
+            event?.repeatCount == 0
+        ) {
+            val handled = cameraBlindKeyHandler?.invoke(keyCode) == true
+            if (handled) return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -137,7 +150,8 @@ class MainActivity : ComponentActivity() {
                     initialProCameraMode = openProCameraFromWidget,
                     proCameraLaunchNonce = widgetProCameraNonce,
                     widgetRequest = pendingWidgetRequest,
-                    onConsumeWidgetRequest = { pendingWidgetRequest = null }
+                    onConsumeWidgetRequest = { pendingWidgetRequest = null },
+                    onRegisterCameraKeyHandler = { handler -> cameraBlindKeyHandler = handler }
                 )
             }
         }
@@ -194,7 +208,8 @@ private fun CueLensRoot(
     initialProCameraMode: Boolean = false,
     proCameraLaunchNonce: Int = 0,
     widgetRequest: WidgetLaunchRequest? = null,
-    onConsumeWidgetRequest: () -> Unit = {}
+    onConsumeWidgetRequest: () -> Unit = {},
+    onRegisterCameraKeyHandler: (((Int) -> Boolean)?) -> Unit = {}
 ) {
     val currentTab by vm.currentTab.collectAsState()
     val projects by vm.projects.collectAsState()
@@ -269,6 +284,21 @@ private fun CueLensRoot(
     val contributors by vm.contributorSummaries.collectAsState()
     val isDerivingPerspectives by vm.isDerivingPerspectives.collectAsState()
     val perspectiveMessage by vm.perspectiveMessage.collectAsState()
+    val bestTakeReport by vm.bestTakeReport.collectAsState()
+    val bundleMessage by vm.bundleMessage.collectAsState()
+    val storyDocMessage by vm.storyDocMessage.collectAsState()
+    val jumpCutSummary by vm.jumpCutSummary.collectAsState()
+    val isAnalyzingJumpCut by vm.isAnalyzingJumpCut.collectAsState()
+    val reframeMode by vm.reframeMode.collectAsState()
+    val reframeSummary by vm.reframeSummary.collectAsState()
+    val canRedo by vm.canRedo.collectAsState()
+    val undoCount by vm.undoCount.collectAsState()
+    val redoCount by vm.redoCount.collectAsState()
+    val historySummaries by vm.historySummaries.collectAsState()
+    val brandingConfig by vm.brandingConfig.collectAsState()
+    val ambienceType by vm.ambienceType.collectAsState()
+    val recipePresets by vm.recipePresets.collectAsState()
+    val shootingStats by vm.shootingStats.collectAsState()
     val isGeneratingChapters by vm.isGeneratingChapters.collectAsState()
     val chapterMessage by vm.chapterMessage.collectAsState()
     val chapterExportPath by vm.chapterExportPath.collectAsState()
@@ -471,7 +501,12 @@ private fun CueLensRoot(
                         feedbackMessage = feedbackMessage,
                         onDismissFeedback = { vm.dismissFeedbackMessage() },
                         timeCapsules = timeCapsules,
-                        onOpenTimeCapsule = openTimeCapsule
+                        onOpenTimeCapsule = openTimeCapsule,
+                        bundleMessage = bundleMessage,
+                        onExportProjectBundle = { vm.exportActiveProjectBundle() },
+                        onImportProjectBundle = { uri -> vm.importProjectBundle(uri) },
+                        onDismissBundleMessage = { vm.dismissBundleMessage() },
+                        shootingStats = shootingStats
                     )
 
                     CueTab.CAMERA -> CameraCueScreen(
@@ -511,7 +546,8 @@ private fun CueLensRoot(
                         voiceCommandEnabled = vlmConfig.voiceCommandEnabled,
                         onToggleVoiceCommand = { enabled ->
                             vm.saveConfig(vlmConfig.copy(voiceCommandEnabled = enabled))
-                        }
+                        },
+                        onRegisterCameraKeyHandler = onRegisterCameraKeyHandler
                     )
 
                     CueTab.EDIT -> EditStudioScreen(
@@ -575,7 +611,20 @@ private fun CueLensRoot(
                             travelogueMessage = travelogueMessage,
                             contributors = contributors,
                             isDerivingPerspectives = isDerivingPerspectives,
-                            perspectiveMessage = perspectiveMessage
+                            perspectiveMessage = perspectiveMessage,
+                            bestTakeReport = bestTakeReport,
+                            storyDocMessage = storyDocMessage,
+                            jumpCutSummary = jumpCutSummary,
+                            isAnalyzingJumpCut = isAnalyzingJumpCut,
+                            reframeMode = reframeMode,
+                            reframeSummary = reframeSummary,
+                            canRedo = canRedo,
+                            undoCount = undoCount,
+                            redoCount = redoCount,
+                            historySummaries = historySummaries,
+                            brandingConfig = brandingConfig,
+                            activeAmbience = ambienceType,
+                            recipePresets = recipePresets
                         ),
                         actions = EditStudioActions(
                             onSelectPreviewClip = { cid -> vm.selectPreviewClip(cid) },
@@ -718,6 +767,20 @@ private fun CueLensRoot(
                             onAssignAlternatingCompanionTags = { vm.assignAlternatingCompanionTags() },
                             onDerivePerspectives = { vm.derivePerspectiveVersions() },
                             onDismissPerspectiveMessage = { vm.dismissPerspectiveMessage() },
+                            onPickBestTake = { cid, clipId -> vm.pickTakeInCluster(cid, clipId) },
+                            onApplyBestTakeSlimming = { vm.applyBestTakeSlimming() },
+                            onApplyStoryDocPlan = { plan -> vm.applyStoryDocPlan(plan) },
+                            onGenerateAdaptiveBgm = { mood, dur -> vm.generateAdaptiveBgmForProject(mood, dur) },
+                            onDismissStoryDocMessage = { vm.dismissStoryDocMessage() },
+                            onRunJumpCut = { ms -> vm.runAutoJumpCut(ms) },
+                            onSelectReframeMode = { mode -> vm.setReframeMode(mode) },
+                            onRedoCut = { vm.redoLastDirectorCut() },
+                            onJumpHistory = { idx -> vm.jumpToHistoryIndex(idx) },
+                            onUpdateBranding = { cfg -> vm.updateBrandingConfig(cfg) },
+                            onSelectAmbience = { t -> vm.selectAmbienceBed(t) },
+                            onApplyRecipePreset = { p -> vm.applyRecipePreset(p) },
+                            onSaveCurrentPreset = { vm.saveCurrentAsRecipePreset() },
+                            onCoverSavedMessage = { msg -> vm.showStudioNotice(msg) },
                             onGoCamera = { vm.switchTab(CueTab.CAMERA) }
                         )
                     )

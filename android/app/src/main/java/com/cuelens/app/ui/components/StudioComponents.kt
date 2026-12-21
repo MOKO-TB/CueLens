@@ -125,7 +125,7 @@ fun StudioPill(
     val pillShape = cornerRadius?.let { RoundedCornerShape(it) } ?: RoundedCornerShape(50)
 
     val visual: @Composable () -> Unit = {
-        Box(
+        Row(
             modifier = Modifier
                 .scale(scale)
                 .alpha(if (enabled) 1f else 0.45f)
@@ -138,7 +138,8 @@ fun StudioPill(
                     } else mod
                 }
                 .padding(horizontal = horizontalPadding, vertical = verticalPadding),
-            contentAlignment = Alignment.Center
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
         ) {
             content()
         }

@@ -10,7 +10,30 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.cuelens.app.agent.VideoEditAgent
+import com.cuelens.app.audio.AdaptiveBgmSynth
+import com.cuelens.app.audio.AmbienceBedSynth
+import com.cuelens.app.audio.AmbienceBedType
 import com.cuelens.app.audio.AudioBeatDetector
+import com.cuelens.app.audio.AudioSpeechAnalyzer
+import com.cuelens.app.besttake.BestTakeEngine
+import com.cuelens.app.besttake.BestTakeReport
+import com.cuelens.app.branding.ExportBrandingConfig
+import com.cuelens.app.bundle.ProjectBundleManager
+import com.cuelens.app.history.HistorySummaryItem
+import com.cuelens.app.history.TimelineHistoryStack
+import com.cuelens.app.jumpcut.JumpCutConfig
+import com.cuelens.app.jumpcut.JumpCutEngine
+import com.cuelens.app.jumpcut.JumpCutProjectSummary
+import com.cuelens.app.preset.RecipePreset
+import com.cuelens.app.preset.RecipePresetCodec
+import com.cuelens.app.reframe.ReframeFocusSample
+import com.cuelens.app.reframe.ReframeMode
+import com.cuelens.app.reframe.SmartReframeEngine
+import com.cuelens.app.stats.ShootingStatsEngine
+import com.cuelens.app.stats.ShootingStatsReport
+import com.cuelens.app.storydoc.AdaptiveBgmMood
+import com.cuelens.app.storydoc.StoryDocEngine
+import com.cuelens.app.storydoc.StoryDocPlan
 import com.cuelens.app.audio.EdgeAsrModelManager
 import com.cuelens.app.audio.EdgeOfflineAsrEngine
 import com.cuelens.app.audio.VideoAudioExtractor
@@ -435,9 +458,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _edgeNarrativeDraft = MutableStateFlow<EdgeNarrativeDraft?>(null)
     val edgeNarrativeDraft: StateFlow<EdgeNarrativeDraft?> = _edgeNarrativeDraft.asStateFlow()
 
-    private val undoHistory = ArrayDeque<List<ClipEditSnapshot>>()
+    private val timelineHistory = TimelineHistoryStack<List<ClipEditSnapshot>>(maxEntries = 20)
     private val _canUndo = MutableStateFlow(false)
     val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
+    private val _canRedo = MutableStateFlow(false)
+    val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
+    private val _undoCount = MutableStateFlow(0)
+    val undoCount: StateFlow<Int> = _undoCount.asStateFlow()
+    private val _redoCount = MutableStateFlow(0)
+    val redoCount: StateFlow<Int> = _redoCount.asStateFlow()
+    private val _historySummaries = MutableStateFlow<List<HistorySummaryItem>>(emptyList())
+    val historySummaries: StateFlow<List<HistorySummaryItem>> = _historySummaries.asStateFlow()
+
+    private fun syncHistoryState() {
+        _canUndo.value = timelineHistory.canUndo
+        _canRedo.value = timelineHistory.canRedo
+        _undoCount.value = timelineHistory.undoCount
+        _redoCount.value = timelineHistory.redoCount
+        _historySummaries.value = timelineHistory.summaries()
+    }
+
+    private fun clearUndoHistory() {
+        timelineHistory.clear()
+        syncHistoryState()
+    }
 
     // 版本切换检查点：记录最近一次切换 / 应用版本前的完整状态（片段快照 + 项目级版本字段），供对比视图「一键回滚」
     private var lastVersionSwitchCheckpoint: VersionCompareLogic.VersionSwitchCheckpoint? = null
@@ -1627,8 +1671,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _shareReviewSavedMessage.value = null
         _planSummaryNote.value = null
         _edgeNarrativeDraft.value = null
-        undoHistory.clear()
-        _canUndo.value = false
+        clearUndoHistory()
         clearVersionSwitchCheckpoint()
         _lastCutDiff.value = null
         _agentToolSteps.value = emptyList()
@@ -1656,8 +1699,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _shareReviewSavedMessage.value = null
             _planSummaryNote.value = null
             _edgeNarrativeDraft.value = null
-            undoHistory.clear()
-            _canUndo.value = false
+            clearUndoHistory()
             clearVersionSwitchCheckpoint()
             _lastCutDiff.value = null
             _liveDirectorHint.value = null
@@ -2554,9 +2596,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _canRollbackVersionSwitch.value = true
         }
         viewModelScope.launch {
-            undoHistory.addLast(beforeSnapshots)
-            if (undoHistory.size > 10) undoHistory.removeFirst()
-            _canUndo.value = true
+            pushUndoSnapshots(beforeSnapshots, "切换时间线版本")
             repository.applyTimelineVersion(projectId, version)
             recordStyleDnaObservation(
                 source = "VERSION_SWITCH",
@@ -2645,9 +2685,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 config = _vlmConfig.value
             )
             repository.saveTimelineVersion(project.id, preset.displayName, preset)
-            undoHistory.addLast(beforeSnapshots)
-            if (undoHistory.size > 10) undoHistory.removeFirst()
-            _canUndo.value = true
+            pushUndoSnapshots(beforeSnapshots, "AI 剪辑师编排")
             _agentToolSteps.value = report.toolSteps
             _lastCutDiff.value = report.diff
             _planSummaryNote.value = "已派生「${preset.displayName}」· ${report.summaryNote}"
@@ -2677,10 +2715,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _canRollbackVersionSwitch.value = true
     }
 
-    private fun pushUndoSnapshots(snapshots: List<ClipEditSnapshot>) {
-        undoHistory.addLast(snapshots)
-        if (undoHistory.size > 10) undoHistory.removeFirst()
-        _canUndo.value = true
+    private fun pushUndoSnapshots(
+        snapshots: List<ClipEditSnapshot>,
+        label: String = "剪辑调整",
+        afterSnapshots: List<ClipEditSnapshot>? = null
+    ) {
+        val after = afterSnapshots ?: snapshotClipsForVersion(activeClips.value)
+        timelineHistory.record(label = label, before = snapshots, after = after)
+        syncHistoryState()
     }
 
     /**
@@ -3017,8 +3059,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 resetBatchExportIfIdle()
                 _shareReviewSavedMessage.value = null
                 _planSummaryNote.value = null
-                undoHistory.clear()
-                _canUndo.value = false
+                clearUndoHistory()
                 clearVersionSwitchCheckpoint()
                 _lastCutDiff.value = null
                 _agentToolSteps.value = emptyList()
@@ -3548,8 +3589,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _aiTransparencyExportFiles.value = emptyList()
                 redactionUndoStacks.clear()
                 _redactionUndoRevision.value += 1
-                undoHistory.clear()
-                _canUndo.value = false
+                clearUndoHistory()
                 clearVersionSwitchCheckpoint()
                 _agentChatMessages.value = emptyList()
                 _agentToolSteps.value = emptyList()
@@ -4014,12 +4054,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun undoLastDirectorCut() {
         val projectId = _activeProjectId.value ?: return
-        val snap = undoHistory.removeLastOrNull() ?: return
-        _canUndo.value = undoHistory.isNotEmpty()
+        val entry = timelineHistory.undo() ?: return
+        syncHistoryState()
         viewModelScope.launch {
-            repository.restoreSnapshots(projectId, snap)
+            repository.restoreSnapshots(projectId, entry.before)
             _lastCutDiff.value = null
-            _planSummaryNote.value = "已一键撤销上一次 AI 剪辑改动，恢复原时间线与裁剪区间"
+            _planSummaryNote.value = "已撤销「${entry.label}」，恢复上一步时间线"
+        }
+    }
+
+    fun redoLastDirectorCut() {
+        val projectId = _activeProjectId.value ?: return
+        val entry = timelineHistory.redo() ?: return
+        syncHistoryState()
+        viewModelScope.launch {
+            repository.restoreSnapshots(projectId, entry.after)
+            _planSummaryNote.value = "已重做「${entry.label}」"
+        }
+    }
+
+    fun jumpToHistoryIndex(targetIndex: Int) {
+        val projectId = _activeProjectId.value ?: return
+        val snapshots = timelineHistory.jumpTo(targetIndex) ?: return
+        syncHistoryState()
+        viewModelScope.launch {
+            repository.restoreSnapshots(projectId, snapshots)
+            _planSummaryNote.value = if (targetIndex < 0) "已回到本轮最初状态" else "已跳转到历史步骤 #${targetIndex + 1}"
         }
     }
 
@@ -4235,7 +4295,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.updateClipUserLocked(clipId, locked)
             _planSummaryNote.value = if (locked) {
-                "🔒 已锁定该片段：全片 AI 编排将跳过覆盖，保留你的人工精修"
+                "已锁定该片段：全片 AI 编排将跳过覆盖，保留你的人工精修"
             } else {
                 "已解除该片段锁定"
             }
@@ -4294,7 +4354,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val count = repository.autoSnapClipsToBgmBeats(pid)
             _previewRevision.value = _previewRevision.value + 1
             _planSummaryNote.value = if (count > 0) {
-                "🎵 已将 $count 段未锁定镜头自动对齐至当前配乐节拍"
+                "已将 $count 段未锁定镜头自动对齐至当前配乐节拍"
             } else {
                 "当前片段已贴合节拍网格或被用户锁定"
             }
@@ -4315,7 +4375,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val specs = beats.map { b -> Triple(b.title, b.shotType, "${b.spokenCue}（${b.cameraDirection}）") }
         viewModelScope.launch {
             repository.replaceProjectSlots(proj.id, specs)
-            _planSummaryNote.value = "✨ 已为「${proj.title}」生成 5 镜故事创意脚本并同步至相机提词条"
+            _planSummaryNote.value = "已为「${proj.title}」生成 5 镜故事创意脚本并同步至相机提词条"
         }
     }
 
@@ -4393,9 +4453,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 chatHistory = priorHistory,
                 edgeProvider = EdgeNarrativeAndroid.provider(getApplication(), _vlmConfig.value)
             )
-            undoHistory.addLast(beforeSnapshots)
-            if (undoHistory.size > 10) undoHistory.removeFirst()
-            _canUndo.value = true
+            pushUndoSnapshots(beforeSnapshots, "AI 剪辑师编排")
             _agentToolSteps.value = report.toolSteps
             val diagNote = report.diagnostics.joinToString("；") { it.message }
             val aiMsg = AgentChatMessage(
@@ -4501,9 +4559,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 edgeProvider = EdgeNarrativeAndroid.provider(getApplication(), _vlmConfig.value)
             )
             _edgeNarrativeDraft.value = edgeDraft
-            undoHistory.addLast(beforeSnapshots)
-            if (undoHistory.size > 10) undoHistory.removeFirst()
-            _canUndo.value = true
+            pushUndoSnapshots(beforeSnapshots, "叙事编排")
 
             repository.applyNarrativePlan(
                 projectId = project.id,
@@ -4886,5 +4942,343 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
         voiceCueManager.release()
         lanRelayController.release()
+    }
+
+    // ------------------------------------------------------------------
+    // Wave 2 日常高频刚需：
+    // 4) 连拍聚类与「最佳一条」瘦身
+    // 5) 故事稿重排 (J/L-Cut) + 四幕自适应程序配乐 (WAV)
+    // 6) `.cuelens.zip` 便携工程包导入导出
+    // ------------------------------------------------------------------
+
+    private val _bestTakeCustomPicks = MutableStateFlow<Map<Int, Long>>(emptyMap())
+
+    val bestTakeReport: StateFlow<BestTakeReport> = combine(activeClips, _bestTakeCustomPicks) { clips, picks ->
+        val raw = BestTakeEngine.analyzeProject(clips)
+        if (picks.isEmpty()) {
+            raw
+        } else {
+            val updatedClusters = raw.clusters.map { cluster ->
+                val customId = picks[cluster.clusterId]
+                    ?.takeIf { id -> cluster.items.any { it.clipId == id } }
+                    ?: return@map cluster
+                val items = cluster.items.map { it.copy(isRecommended = it.clipId == customId) }
+                cluster.copy(recommendedClipId = customId, items = items)
+            }
+            val redundantCount = updatedClusters.sumOf { c -> c.items.count { !it.isRecommended && !it.userLocked } }
+            raw.copy(clusters = updatedClusters, redundantClipCount = redundantCount)
+        }
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        BestTakeEngine.analyzeProject(emptyList())
+    )
+
+    private val _bundleMessage = MutableStateFlow<String?>(null)
+    val bundleMessage: StateFlow<String?> = _bundleMessage.asStateFlow()
+
+    private val _lastBundlePath = MutableStateFlow<String?>(null)
+    val lastBundlePath: StateFlow<String?> = _lastBundlePath.asStateFlow()
+
+    private val _storyDocMessage = MutableStateFlow<String?>(null)
+    val storyDocMessage: StateFlow<String?> = _storyDocMessage.asStateFlow()
+
+    fun dismissBundleMessage() {
+        _bundleMessage.value = null
+    }
+
+    fun dismissStoryDocMessage() {
+        _storyDocMessage.value = null
+    }
+
+    fun showStudioNotice(message: String) {
+        _storyDocMessage.value = message
+    }
+
+    fun pickTakeInCluster(clusterId: Int, clipId: Long) {
+        val next = _bestTakeCustomPicks.value.toMutableMap()
+        next[clusterId] = clipId
+        _bestTakeCustomPicks.value = next
+    }
+
+    fun applyBestTakeSlimming() {
+        val clips = activeClips.value
+        if (clips.isEmpty()) return
+        val before = snapshotClipsForVersion(clips)
+        val report = BestTakeEngine.analyzeProject(clips)
+        val slim = BestTakeEngine.computeSlimSelection(report, clips, _bestTakeCustomPicks.value)
+        if (slim.excludeClipIds.isEmpty()) {
+            _storyDocMessage.value = "当前没有可瘦身的重复镜头"
+            return
+        }
+        val updated = BestTakeEngine.applySlimmingToClips(clips, slim)
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { repository.updateClipsBatch(updated) }
+            pushUndoSnapshots(before)
+            _bestTakeCustomPicks.value = emptyMap()
+            _previewRevision.value += 1
+            val lockNote = if (slim.protectedLockedClipIds.isNotEmpty()) {
+                "，已保护 ${slim.protectedLockedClipIds.size} 条锁定镜头"
+            } else {
+                ""
+            }
+            _storyDocMessage.value = "已瘦身隐藏 ${slim.excludeClipIds.size} 条重复镜头$lockNote（可撤销）"
+        }
+    }
+
+    fun applyStoryDocPlan(plan: StoryDocPlan) {
+        val clips = activeClips.value
+        if (clips.isEmpty()) return
+        val before = snapshotClipsForVersion(clips)
+        val result = StoryDocEngine.applyJlCutFlow(plan, clips)
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { repository.updateClipsBatch(result.updatedClips) }
+            pushUndoSnapshots(before)
+            _previewRevision.value += 1
+            _storyDocMessage.value = result.summary
+        }
+    }
+
+    fun generateAdaptiveBgmForProject(mood: AdaptiveBgmMood, durationMs: Long) {
+        val project = activeProject.value ?: return
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                val safeDuration = durationMs.coerceIn(AdaptiveBgmSynth.MIN_DURATION_MS, AdaptiveBgmSynth.MAX_DURATION_MS)
+                val outDir = File(app.filesDir, "bgm").apply { mkdirs() }
+                val outFile = File(outDir, "adaptive_bgm_${mood.name.lowercase()}_${System.currentTimeMillis()}.wav")
+                val beatsJson = withContext(Dispatchers.Default) {
+                    AdaptiveBgmSynth.writeWavFile(outFile, safeDuration, mood)
+                    AdaptiveBgmSynth.buildBeatTimestampsJson(safeDuration, mood)
+                }
+                withContext(Dispatchers.IO) {
+                    repository.updateProjectCustomBgm(
+                        projectId = project.id,
+                        path = outFile.absolutePath,
+                        name = "四幕自适应·${mood.label} (${mood.bpm}BPM)",
+                        bpm = mood.bpm,
+                        beatsJson = beatsJson
+                    )
+                }
+                _storyDocMessage.value = "已合成并绑定四幕免版权配乐：${mood.label}（${mood.bpm}BPM，${safeDuration / 1000}s）"
+            } catch (e: Exception) {
+                _storyDocMessage.value = "合成四幕配乐失败：${e.message ?: "请重试"}"
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Wave 1 (新批): 自动静音剪除 / 竖屏智能构图跟随
+    // ------------------------------------------------------------------
+    private val _jumpCutSummary = MutableStateFlow<JumpCutProjectSummary?>(null)
+    val jumpCutSummary: StateFlow<JumpCutProjectSummary?> = _jumpCutSummary.asStateFlow()
+
+    private val _isAnalyzingJumpCut = MutableStateFlow(false)
+    val isAnalyzingJumpCut: StateFlow<Boolean> = _isAnalyzingJumpCut.asStateFlow()
+
+    private val _reframeMode = MutableStateFlow(ReframeMode.AUTO_SUBJECT)
+    val reframeMode: StateFlow<ReframeMode> = _reframeMode.asStateFlow()
+
+    private val _reframeSummary = MutableStateFlow("导出 9:16 / 3:4 时按主体重心平滑平移裁切窗口，防止切掉人物。")
+    val reframeSummary: StateFlow<String> = _reframeSummary.asStateFlow()
+
+    fun setReframeMode(mode: ReframeMode) {
+        _reframeMode.value = mode
+        val clip = activeClips.value.firstOrNull { it.id == _selectedPreviewClipId.value }
+            ?: activeClips.value.firstOrNull()
+        val samples = if (clip != null && clip.exemptFaceCentersJson.isNotBlank()) {
+            EdgeFacePrivacyEngine.parseExemptCenters(clip.exemptFaceCentersJson).mapIndexed { i, pt ->
+                ReframeFocusSample(timeMs = i * 500L, centerXNorm = pt.first, confidence = 0.9f)
+            }
+        } else {
+            listOf(ReframeFocusSample(0L, 0.5f, 0.6f))
+        }
+        val plan = SmartReframeEngine.buildClipPlan(
+            clipId = clip?.id ?: 0L,
+            samples = samples,
+            mode = mode
+        )
+        _reframeSummary.value = "${plan.summary}（导出 9:16 / 3:4 时自动生效，纯端侧无生成）"
+    }
+
+    fun runAutoJumpCut(minSilenceMs: Long = 600L) {
+        val projectId = _activeProjectId.value ?: return
+        val clips = activeClips.value.filter { it.includeInEdit }
+        if (clips.isEmpty() || _isAnalyzingJumpCut.value) return
+        val before = snapshotClipsForVersion(activeClips.value)
+        _isAnalyzingJumpCut.value = true
+        viewModelScope.launch {
+            try {
+                val cfg = JumpCutConfig(minSilenceMs = minSilenceMs, paddingMs = 120L)
+                val plans = withContext(Dispatchers.IO) {
+                    clips.map { c ->
+                        val analysis = AudioSpeechAnalyzer.analyzeClip(c)
+                        JumpCutEngine.planForClip(c, analysis.pauseGroups, cfg)
+                    }
+                }
+                val summary = JumpCutEngine.summarize(plans)
+                _jumpCutSummary.value = summary
+                if (summary.affectedClipCount > 0) {
+                    val (updates, inserts) = JumpCutEngine.buildAppliedClips(
+                        originalClips = activeClips.value,
+                        plansByClipId = plans.associateBy { it.clipId }
+                    )
+                    withContext(Dispatchers.IO) {
+                        repository.updateClipsBatch(updates)
+                        inserts.forEach { repository.insertClipDirect(it) }
+                    }
+                    val after = snapshotClipsForVersion(updates + inserts)
+                    pushUndoSnapshots(before, "气口压缩(${summary.totalRemovedPauses}处)", after)
+                    _previewRevision.value += 1
+                    _storyDocMessage.value = "气口压缩完成：跳过 ${summary.totalRemovedPauses} 处停顿，约省 ${"%.1f".format(summary.totalSavedMs / 1000.0)}s（支持撤销）"
+                } else {
+                    _storyDocMessage.value = "未发现超过 ${minSilenceMs}ms 的可压缩停顿"
+                }
+            } catch (e: Exception) {
+                _storyDocMessage.value = "静音气口分析失败：${e.message ?: "请重试"}"
+            } finally {
+                _isAnalyzingJumpCut.value = false
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Wave 2 (新批): 极简包装 / 环境声床；Wave 4 (新批): 剪辑配方预设 / 创作成长统计
+    // ------------------------------------------------------------------
+    private val extraPrefs by lazy {
+        getApplication<Application>().getSharedPreferences("cuelens_settings", android.content.Context.MODE_PRIVATE)
+    }
+
+    private val _brandingConfig = MutableStateFlow(loadBrandingConfig())
+    val brandingConfig: StateFlow<ExportBrandingConfig> = _brandingConfig.asStateFlow()
+
+    private val _ambienceType = MutableStateFlow(AmbienceBedType.OFF)
+    val ambienceType: StateFlow<AmbienceBedType> = _ambienceType.asStateFlow()
+
+    private val _recipePresets = MutableStateFlow(loadRecipePresets())
+    val recipePresets: StateFlow<List<RecipePreset>> = _recipePresets.asStateFlow()
+
+    val shootingStats: StateFlow<ShootingStatsReport> = combine(projects, allClips) { p, c ->
+        ShootingStatsEngine.compute(p, c)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), ShootingStatsEngine.compute(emptyList(), emptyList()))
+
+    private fun loadBrandingConfig(): ExportBrandingConfig = ExportBrandingConfig(
+        introCardEnabled = extraPrefs.getBoolean("branding_intro", false),
+        outroCardEnabled = extraPrefs.getBoolean("branding_outro", false),
+        progressBarEnabled = extraPrefs.getBoolean("branding_progress", true)
+    )
+
+    fun updateBrandingConfig(config: ExportBrandingConfig) {
+        _brandingConfig.value = config
+        extraPrefs.edit()
+            .putBoolean("branding_intro", config.introCardEnabled)
+            .putBoolean("branding_outro", config.outroCardEnabled)
+            .putBoolean("branding_progress", config.progressBarEnabled)
+            .apply()
+    }
+
+    fun selectAmbienceBed(type: AmbienceBedType) {
+        _ambienceType.value = type
+        val project = activeProject.value ?: return
+        if (type == AmbienceBedType.OFF) {
+            _storyDocMessage.value = "已关闭程序化环境声床"
+            return
+        }
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                val durMs = activeClips.value.filter { it.includeInEdit }.sumOf { it.durationMs }.coerceIn(6_000L, 180_000L)
+                val outDir = File(app.filesDir, "bgm").apply { mkdirs() }
+                val outFile = File(outDir, "ambience_${type.name.lowercase()}_${System.currentTimeMillis()}.wav")
+                withContext(Dispatchers.Default) { AmbienceBedSynth.writeWavFile(outFile, durMs, type) }
+                withContext(Dispatchers.IO) {
+                    repository.updateProjectCustomBgm(
+                        projectId = project.id,
+                        path = outFile.absolutePath,
+                        name = "环境声床·${type.label}",
+                        bpm = 0,
+                        beatsJson = "[]"
+                    )
+                }
+                _storyDocMessage.value = "已合成并绑定免版权环境声床：${type.label}"
+            } catch (e: Exception) {
+                _storyDocMessage.value = "合成环境声床失败：${e.message ?: "请重试"}"
+            }
+        }
+    }
+
+    private fun loadRecipePresets(): List<RecipePreset> {
+        val raw = extraPrefs.getString("recipe_presets_json", "").orEmpty()
+        val custom = RecipePresetCodec.decodeList(raw)
+        return RecipePresetCodec.BUILT_IN + custom
+    }
+
+    fun saveCurrentAsRecipePreset() {
+        val project = activeProject.value ?: return
+        val newPreset = RecipePreset(
+            id = "user_${System.currentTimeMillis()}",
+            name = "${project.title.take(6)}配方",
+            colorLut = project.colorLut,
+            subtitleStyle = project.subtitleStyle,
+            bgmTrack = project.bgmTrack,
+            aspectRatio = project.aspectRatio,
+            ambienceType = _ambienceType.value.name,
+            progressBarEnabled = _brandingConfig.value.progressBarEnabled
+        )
+        val customOnly = _recipePresets.value.filter { !it.id.startsWith("builtin_") } + newPreset
+        extraPrefs.edit().putString("recipe_presets_json", RecipePresetCodec.encodeList(customOnly)).apply()
+        _recipePresets.value = RecipePresetCodec.BUILT_IN + customOnly
+        _storyDocMessage.value = "已保存剪辑配方「${newPreset.name}」"
+    }
+
+    fun applyRecipePreset(preset: RecipePreset) {
+        val projectId = _activeProjectId.value ?: return
+        viewModelScope.launch {
+            runCatching { ColorLutPreset.valueOf(preset.colorLut) }.getOrNull()?.let { repository.updateProjectColorLut(projectId, it) }
+            runCatching { SubtitleStylePreset.valueOf(preset.subtitleStyle) }.getOrNull()?.let { repository.updateProjectSubtitleStyle(projectId, it) }
+            runCatching { BgmTrack.valueOf(preset.bgmTrack) }.getOrNull()?.let { repository.updateProjectBgm(projectId, it) }
+            runCatching { ExportAspectRatio.valueOf(preset.aspectRatio) }.getOrNull()?.let { repository.updateProjectAspectRatio(projectId, it) }
+            runCatching { AmbienceBedType.valueOf(preset.ambienceType) }.getOrNull()?.let { _ambienceType.value = it }
+            updateBrandingConfig(_brandingConfig.value.copy(progressBarEnabled = preset.progressBarEnabled))
+            _previewRevision.value += 1
+            _storyDocMessage.value = "已套用剪辑配方「${preset.name}」"
+        }
+    }
+
+    fun exportActiveProjectBundle() {
+        val project = activeProject.value ?: run {
+            _bundleMessage.value = "请先选择一个工程再导出工程包"
+            return
+        }
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                _bundleMessage.value = "正在打包「${project.title}」…"
+                val snapshot = withContext(Dispatchers.IO) { repository.exportProjectDataSnapshot(project.id) }
+                    ?: throw IllegalStateException("工程数据不存在")
+                val result = ProjectBundleManager.exportBundle(app, snapshot, includeMedia = true)
+                _lastBundlePath.value = result.filePath
+                val mb = result.byteSize / (1024.0 * 1024.0)
+                _bundleMessage.value = "已导出工程包（${"%.2f".format(mb)} MB · ${result.manifest.counts.clips} 镜 · 含 SHA-256 校验）：${File(result.filePath).name}"
+            } catch (e: Exception) {
+                _bundleMessage.value = "导出工程包失败：${e.message ?: "请重试"}"
+            }
+        }
+    }
+
+    fun importProjectBundle(uri: Uri) {
+        val app = getApplication<Application>()
+        viewModelScope.launch {
+            try {
+                _bundleMessage.value = "正在校验并导入工程包…"
+                val verified = ProjectBundleManager.readAndVerifyBundle(app, uri)
+                val result = withContext(Dispatchers.IO) { repository.importProjectFromBundle(verified) }
+                selectProject(result.newProjectId, CueTab.PROJECTS)
+                val missingHint = if (result.missingMediaCount > 0) "（${result.missingMediaCount} 个媒体文件未在包内）" else ""
+                _bundleMessage.value = "已导入「${result.projectTitle}」：${result.counts.clips} 条素材 · 已恢复 ${result.restoredMediaCount} 个媒体$missingHint"
+            } catch (e: Exception) {
+                _bundleMessage.value = "导入工程包失败：${e.message ?: "文件损坏或格式不匹配"}"
+            }
+        }
     }
 }

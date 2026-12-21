@@ -927,19 +927,34 @@ fun NleTimelineEditor(
                                     }
                                 }
                                 val bgmLabel = when {
-                                    customBgmName.isNotBlank() -> "🎵 $customBgmName (${customBgmBpm}BPM)"
-                                    bgmTrack != BgmTrack.NONE -> "🎵 ${bgmTrack.displayName}"
+                                    customBgmName.isNotBlank() -> "$customBgmName (${customBgmBpm}BPM)"
+                                    bgmTrack != BgmTrack.NONE -> bgmTrack.displayName
                                     else -> "原声波形轨"
                                 }
-                                Text(
-                                    text = bgmLabel,
-                                    fontSize = 8.sp,
-                                    color = CueColors.AccentEmerald,
-                                    fontWeight = FontWeight.SemiBold,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
                                         .align(Alignment.BottomStart)
                                         .padding(horizontal = 5.dp, vertical = 1.dp)
-                                )
+                                ) {
+                                    if (customBgmName.isNotBlank() || bgmTrack != BgmTrack.NONE) {
+                                        Icon(
+                                            imageVector = CueLineIcons.MusicNote,
+                                            contentDescription = null,
+                                            tint = CueColors.AccentEmerald,
+                                            modifier = Modifier.size(10.dp)
+                                        )
+                                        Spacer(Modifier.width(3.dp))
+                                    }
+                                    Text(
+                                        text = bgmLabel,
+                                        fontSize = 8.sp,
+                                        color = CueColors.AccentEmerald,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
 
                             // E. 轨道 4：矢量动效贴纸轨（当前播放片段高亮）
@@ -967,13 +982,24 @@ fun NleTimelineEditor(
                                         contentAlignment = Alignment.CenterStart
                                     ) {
                                         val firstMotion = clipMotions.firstOrNull()
-                                        Text(
-                                            text = if (firstMotion != null) "✨ ${firstMotion.title}" else "+ 动效",
-                                            fontSize = 8.sp,
-                                            color = if (firstMotion != null) Color(0xFF7C3AED) else CueColors.InkMuted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (firstMotion != null) {
+                                                Icon(
+                                                    imageVector = CueLineIcons.AiTune,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFF7C3AED),
+                                                    modifier = Modifier.size(10.dp)
+                                                )
+                                                Spacer(Modifier.width(3.dp))
+                                            }
+                                            Text(
+                                                text = firstMotion?.title ?: "+ 动效",
+                                                fontSize = 8.sp,
+                                                color = if (firstMotion != null) Color(0xFF7C3AED) else CueColors.InkMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1405,7 +1431,16 @@ fun NleTimelineEditor(
                                         horizontalPadding = 9.dp,
                                         verticalPadding = 5.dp
                                     ) {
-                                        Text("✨ ${cStyle.displayName}卡", fontSize = 10.sp, color = Color(0xFF7C3AED), fontWeight = FontWeight.Bold)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(
+                                                imageVector = CueLineIcons.AiTune,
+                                                contentDescription = null,
+                                                tint = Color(0xFF7C3AED),
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("${cStyle.displayName}卡", fontSize = 10.sp, color = Color(0xFF7C3AED), fontWeight = FontWeight.Bold)
+                                        }
                                     }
                                 }
                                 items(MotionType.entries) { mt ->

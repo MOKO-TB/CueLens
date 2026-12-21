@@ -60,6 +60,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.net.Uri
 import com.cuelens.app.data.ClipEntity
 import com.cuelens.app.data.ProjectEntity
 import com.cuelens.app.data.ShotSlotEntity
@@ -69,6 +72,7 @@ import com.cuelens.app.model.TimeCapsuleDraft
 import com.cuelens.app.model.VlmConfig
 import com.cuelens.app.ui.CueTab
 import com.cuelens.app.ui.components.CueEmptyState
+import com.cuelens.app.ui.components.CueLineIcons
 import com.cuelens.app.ui.components.CuePrimaryButton
 import com.cuelens.app.ui.components.CueSecondaryButton
 import com.cuelens.app.ui.components.CueSectionHeader
@@ -77,7 +81,10 @@ import com.cuelens.app.ui.components.CueTag
 import com.cuelens.app.ui.components.CueTextField
 import com.cuelens.app.ui.components.CueTonalButton
 import com.cuelens.app.ui.components.GapReportSummaryCard
+import com.cuelens.app.ui.components.ShootingStatsCard
 import com.cuelens.app.ui.components.StudioCard
+import com.cuelens.app.stats.ShootingStatsEngine
+import com.cuelens.app.stats.ShootingStatsReport
 import com.cuelens.app.ui.components.StudioPill
 import com.cuelens.app.ui.components.TimeCapsuleEntryCard
 import com.cuelens.app.ui.theme.CueColors
@@ -117,8 +124,18 @@ fun ProjectsScreen(
     onDismissFeedback: () -> Unit = {},
     /** 时间胶囊 · 回忆重温：端侧自动聚合的回忆胶囊（用于入口卡数量与本地提醒文案）。 */
     timeCapsules: List<TimeCapsuleDraft> = emptyList(),
-    onOpenTimeCapsule: () -> Unit = {}
+    onOpenTimeCapsule: () -> Unit = {},
+    bundleMessage: String? = null,
+    onExportProjectBundle: () -> Unit = {},
+    onImportProjectBundle: (Uri) -> Unit = {},
+    onDismissBundleMessage: () -> Unit = {},
+    shootingStats: ShootingStatsReport = ShootingStatsEngine.compute(emptyList(), emptyList())
 ) {
+    val importBundleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) onImportProjectBundle(uri)
+    }
     var pendingTemplate by remember { mutableStateOf<SceneTemplate?>(null) }
     var titleDraft by remember { mutableStateOf("") }
     var intentDraft by remember { mutableStateOf("") }
@@ -189,6 +206,14 @@ fun ProjectsScreen(
                         onClick = onOpenTimeCapsule
                     )
                     DemoEntryCard(onInstallDemo = onInstallDemo, isInstalling = isInstallingDemo)
+                    ProjectBundleEntryCard(
+                        hasActiveProject = heroProject != null,
+                        message = bundleMessage,
+                        onExport = onExportProjectBundle,
+                        onImport = { importBundleLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                        onDismissMessage = onDismissBundleMessage
+                    )
+                    ShootingStatsCard(report = shootingStats)
 
                     CueSectionHeader(title = "选择主题 · 立即开拍")
 
@@ -292,6 +317,18 @@ fun ProjectsScreen(
             }
 
             item { DemoEntryCard(onInstallDemo = onInstallDemo, isInstalling = isInstallingDemo) }
+
+            item {
+                ProjectBundleEntryCard(
+                    hasActiveProject = heroProject != null,
+                    message = bundleMessage,
+                    onExport = onExportProjectBundle,
+                    onImport = { importBundleLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                    onDismissMessage = onDismissBundleMessage
+                )
+            }
+
+            item { ShootingStatsCard(report = shootingStats) }
 
             item {
                 Column {
@@ -680,12 +717,14 @@ private fun HeroProjectCard(
                     text = "分镜预演 (${activeSlots.size} 镜)",
                     onClick = onOpenStoryboard,
                     modifier = Modifier.weight(1f),
+                    icon = CueLineIcons.Storyboard,
                     status = CueStatus.INFO
                 )
                 CueTonalButton(
-                    text = "✨ AI 创意脚本",
+                    text = "AI 创意脚本",
                     onClick = onGenerateCreativeScript,
                     modifier = Modifier.weight(1f),
+                    icon = CueLineIcons.AiTune,
                     status = CueStatus.SUCCESS
                 )
             }
@@ -704,6 +743,68 @@ private fun ProjectFeedbackCard(message: String, onDismiss: () -> Unit) {
 }
 
 /** 「一键体验 · 演示数据」入口：信息态浅蓝底卡片，整卡可点击（≥48dp），右侧为状态胶囊。 */
+@Composable
+private fun ProjectBundleEntryCard(
+    hasActiveProject: Boolean,
+    message: String?,
+    onExport: () -> Unit,
+    onImport: () -> Unit,
+    onDismissMessage: () -> Unit
+) {
+    StudioCard(
+        cornerRadius = 16.dp,
+        containerColor = CueColors.CardSurface,
+        borderColor = CueColors.BorderHairline,
+        contentPadding = 12.dp
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "便携工程包 (.cuelens.zip)",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = CueColors.InkPrimary
+                )
+                CueTag(
+                    text = "SHA-256 校验",
+                    status = CueStatus.NEUTRAL,
+                    showDot = false
+                )
+            }
+            Text(
+                text = "完整打包 8 张本地工程表与相对媒体资源，跨设备安全导入且防目录穿越。",
+                fontSize = 11.sp,
+                color = CueColors.InkSecondary
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CueTonalButton(
+                    text = "导出当前工程",
+                    onClick = onExport,
+                    enabled = hasActiveProject,
+                    modifier = Modifier.weight(1f)
+                )
+                CueSecondaryButton(
+                    text = "导入工程包",
+                    onClick = onImport,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            if (!message.isNullOrBlank()) {
+                CueStatusBanner(
+                    message = message,
+                    status = if (message.contains("失败")) CueStatus.ERROR else CueStatus.INFO,
+                    actionLabel = "知道了",
+                    onAction = onDismissMessage
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun DemoEntryCard(onInstallDemo: () -> Unit, isInstalling: Boolean) {
     StudioCard(

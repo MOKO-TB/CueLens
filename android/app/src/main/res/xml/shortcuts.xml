@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_shoot"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_quick_shoot"
+        android:shortcutLongLabel="@string/shortcut_quick_shoot">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.cuelens.app"
+            android:targetClass="com.cuelens.app.MainActivity"
+            android:data="cuelens://widget/open?target=camera" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="pro_camera"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_pro_camera"
+        android:shortcutLongLabel="@string/shortcut_pro_camera">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.cuelens.app"
+            android:targetClass="com.cuelens.app.MainActivity"
+            android:data="cuelens://widget/open?target=camera_pro" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="album_import"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_album"
+        android:shortcutLongLabel="@string/shortcut_album">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.cuelens.app"
+            android:targetClass="com.cuelens.app.MainActivity"
+            android:data="cuelens://widget/open?target=album" />
+    </shortcut>
+</shortcuts>

@@ -70,6 +70,7 @@ import com.cuelens.app.model.TimeCapsuleDraft
 import com.cuelens.app.ui.components.CueEmptyState
 import com.cuelens.app.ui.components.CuePrimaryButton
 import com.cuelens.app.ui.components.CueSecondaryButton
+import com.cuelens.app.ui.components.CueLineIcons
 import com.cuelens.app.ui.components.CueStatusBanner
 import com.cuelens.app.ui.components.CueTag
 import com.cuelens.app.ui.components.CueTextField
@@ -325,14 +326,23 @@ fun SemanticAlbumScreen(
                     minHeight = CueDimens.pillHeight,
                     minTouchTarget = true
                 ) {
-                    Text(
-                        text = if (semanticEngine.isNeuralSemantic) "✨ 正在按 MobileCLIP 语义向量找相似画面（点击退出）"
-                        else "✨ 正在按画面相似度排序（点击退出）",
-                        fontSize = CueTypography.captionSize,
-                        lineHeight = CueTypography.captionLine,
-                        color = CueColors.AccentBlue,
-                        fontWeight = CueTypography.emphasisWeight
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = CueLineIcons.AiTune,
+                            contentDescription = null,
+                            tint = CueColors.AccentBlue,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (semanticEngine.isNeuralSemantic) "正在按 MobileCLIP 语义向量找相似画面（点击退出）"
+                            else "正在按画面相似度排序（点击退出）",
+                            fontSize = CueTypography.captionSize,
+                            lineHeight = CueTypography.captionLine,
+                            color = CueColors.AccentBlue,
+                            fontWeight = CueTypography.emphasisWeight
+                        )
+                    }
                 }
             }
         }
@@ -572,7 +582,7 @@ fun SemanticAlbumScreen(
                     )
                     if (matchedMomentMs != null) {
                         CueStatusBanner(
-                            message = String.format(Locale.US, "✨ 已定位到搜索匹配时刻 %.1fs，请直接播放核对", matchedMomentMs / 1000f),
+                            message = String.format(Locale.US, "已定位到搜索匹配时刻 %.1fs，请直接播放核对", matchedMomentMs / 1000f),
                             status = CueStatus.INFO
                         )
                     }

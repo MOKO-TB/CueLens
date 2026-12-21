@@ -80,50 +80,57 @@ fun VoiceCommandStatusRow(
     ) {
         StudioPill(
             onClick = onToggle,
+            modifier = Modifier.weight(1f, fill = false),
             containerColor = if (active) CueColors.InkPrimary else CueColors.HudSurface,
             borderColor = CueColors.BorderHairline,
-            horizontalPadding = 10.dp,
+            horizontalPadding = 11.dp,
             verticalPadding = 7.dp
         ) {
-            Icon(
-                imageVector = if (enabled) Icons.Outlined.RecordVoiceOver else Icons.Outlined.MicOff,
-                contentDescription = if (enabled) "关闭语音口令" else "开启语音口令",
-                tint = if (active) CueColors.OnInkPrimary else CueColors.InkPrimary,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(modifier = Modifier.width(5.dp))
-            Text(
-                text = statusText,
-                fontSize = 10.sp,
-                lineHeight = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (active) CueColors.OnInkPrimary else CueColors.InkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = if (enabled) Icons.Outlined.RecordVoiceOver else Icons.Outlined.MicOff,
+                    contentDescription = if (enabled) "关闭语音口令" else "开启语音口令",
+                    tint = if (active) CueColors.OnInkPrimary else CueColors.InkPrimary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text(
+                    text = statusText,
+                    fontSize = 10.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (active) CueColors.OnInkPrimary else CueColors.InkPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         StudioPill(
             onClick = onOpenSettings,
             containerColor = CueColors.HudSurface,
             borderColor = CueColors.BorderHairline,
-            horizontalPadding = 9.dp,
+            horizontalPadding = 10.dp,
             verticalPadding = 7.dp
         ) {
-            Icon(
-                imageVector = Icons.Outlined.Tune,
-                contentDescription = null,
-                tint = CueColors.InkPrimary,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(modifier = Modifier.width(3.dp))
-            Text(
-                text = "口令设置",
-                fontSize = 10.sp,
-                lineHeight = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = CueColors.InkPrimary,
-                maxLines = 1
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Outlined.Tune,
+                    contentDescription = null,
+                    tint = CueColors.InkPrimary,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "口令设置",
+                    fontSize = 10.sp,
+                    lineHeight = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = CueColors.InkPrimary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
 }

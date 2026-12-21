@@ -105,4 +105,37 @@ class UiCopyRegressionTest {
         val multicam = studio.substringAfter("private fun EditMulticamSection(").substringBefore("private fun EditSoundHighlightSection(")
         assertTrue(multicam.contains("TravelogueEngineInfo.MEDIA_SOURCE_TYPE"))
     }
+
+    @Test
+    fun `studio pill prevents icon text overlap and ui uses minimalist line icons instead of emojis`() {
+        val studioComp = source("ui/components/StudioComponents.kt")
+        val pillFn = studioComp.substringAfter("fun StudioPill(").substringBefore("data class StudioNavItem")
+        assertTrue(pillFn.contains("Row("))
+        assertTrue(pillFn.contains("verticalAlignment = Alignment.CenterVertically"))
+
+        val voiceRow = source("ui/components/VoiceCommandComponents.kt")
+        assertTrue(voiceRow.contains("Row(verticalAlignment = Alignment.CenterVertically)"))
+        assertTrue(voiceRow.contains("Modifier.weight(1f, fill = false)"))
+
+        val compare = source("ui/screens/VersionCompareDialog.kt")
+        val applyBlock = compare.substringAfter("onClick = onApply").substringBefore("} else {")
+        assertTrue(applyBlock.contains("Row(verticalAlignment = Alignment.CenterVertically)"))
+
+        val forbiddenEmojis = listOf("✨", "🎬", "🎵", "🌐", "🎯")
+        val checkedFiles = listOf(
+            "ui/screens/CameraCueScreen.kt",
+            "ui/screens/ProjectsScreen.kt",
+            "ui/screens/EditStudioScreen.kt",
+            "ui/components/NleTimelineEditor.kt",
+            "ui/screens/SemanticAlbumScreen.kt"
+        )
+        for (rel in checkedFiles) {
+            val codeOnly = source(rel).lines()
+                .filterNot { it.trimStart().startsWith("//") || it.trimStart().startsWith("*") }
+                .joinToString("\n")
+            for (emoji in forbiddenEmojis) {
+                assertFalse("$rel 不应包含彩色 emoji $emoji", codeOnly.contains(emoji))
+            }
+        }
+    }
 }

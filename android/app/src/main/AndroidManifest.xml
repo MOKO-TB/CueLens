@@ -56,6 +56,9 @@
                     android:path="/open"
                     android:scheme="cuelens" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- 小组件配置页：Android 标准 AppWidgetProviderInfo.configure，每个实例独立配置外观/刷新策略/内容侧重 -->
@@ -129,6 +132,17 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/cuelens_insights_widget_info" />
         </receiver>
+
+        <service
+            android:name=".shortcut.QuickShootTileService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/tile_quick_shoot"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
 
         <provider
             android:name="androidx.core.content.FileProvider"

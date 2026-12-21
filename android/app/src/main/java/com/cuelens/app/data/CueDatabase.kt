@@ -323,6 +323,9 @@ interface CueDao {
     suspend fun getSlots(projectId: Long): List<ShotSlotEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertSlot(slot: ShotSlotEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSlots(slots: List<ShotSlotEntity>)
 
     @Query("DELETE FROM shot_slots WHERE projectId = :projectId")
@@ -493,7 +496,8 @@ abstract class CueDatabase : RoomDatabase() {
                     CueDatabase::class.java,
                     "cuelens_local.db"
                 )
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(*CueDatabaseMigrations.ALL)
+                    .fallbackToDestructiveMigrationFrom(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
                     .build()
                     .also { INSTANCE = it }
             }
