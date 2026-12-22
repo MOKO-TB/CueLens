@@ -57,7 +57,7 @@ object LocalDataInventory {
             val dbBytes = listOf("cuelens_local.db", "cuelens_local.db-wal", "cuelens_local.db-shm")
                 .sumOf { name -> File(app.getDatabasePath("cuelens_local.db").parentFile, name).length() }
 
-            val mediaDirs = listOf("clips", "thumbs", "voiceover", "sfx", "demo_clips")
+            val mediaDirs = listOf("clips", "thumbs", "voiceover", "sfx", "demo_clips", "bgm", "timelapse", "imported_bundles", "crash_logs")
             val mediaBytes = mediaDirs.sumOf { dirSize(File(app.filesDir, it)) }
             val mediaFiles = mediaDirs.sumOf { countFiles(File(app.filesDir, it)) }
 
@@ -91,11 +91,11 @@ object LocalDataInventory {
                 ),
                 LocalDataCategory(
                     key = "media",
-                    title = "原片副本、缩略图、配音与演示素材",
-                    location = "应用私有目录 files/clips · thumbs · voiceover · sfx · demo_clips",
+                    title = "原片副本、配乐、工程包与临时帧",
+                    location = "应用私有目录 files/clips · thumbs · voiceover · bgm · timelapse · imported_bundles · crash_logs",
                     sizeBytes = mediaBytes,
                     countLabel = "$mediaFiles 个文件",
-                    detail = "相册导入的原片副本、现场录制原片、AI 配音 WAV 与演示工程合成片段；系统相册中的原始文件不受影响。"
+                    detail = "相册导入的原片副本、现场录制原片、AI 配音 WAV、程序化配乐/环境声床、定格临时帧与导入的便携工程包媒体；系统相册原件不受影响。"
                 ),
                 LocalDataCategory(
                     key = "models",
@@ -199,7 +199,7 @@ object LocalDataInventory {
                     location = "应用外部私有目录 Movies/CueLens · Documents/CueLens · exports",
                     sizeBytes = exportBytes,
                     countLabel = "$exportFiles 个文件",
-                    detail = "Media3 导出的 MP4、SRT / ASS / OTIO、AI 决策说明与反馈导出文件；已写入系统相册的成片由系统管理，不在此列。"
+                    detail = "Media3 导出的 MP4、SRT / ASS / OTIO、`.cuelens.zip` 便携工程包、AI 决策说明与反馈导出文件；已写入系统相册的成片由系统管理，不在此列。"
                 ),
                 LocalDataCategory(
                     key = "cache",

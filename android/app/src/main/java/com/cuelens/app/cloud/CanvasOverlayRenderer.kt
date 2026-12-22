@@ -591,4 +591,117 @@ object CanvasOverlayRenderer {
 
         return bmp
     }
+
+    /**
+     * 极简片头 / 片尾包装卡片叠加层（独立不可变 Bitmap + 平滑淡入淡出）。
+     */
+    fun createBrandingCardOverlay(
+        title: String,
+        metaLine: String,
+        startOffsetMs: Long,
+        durationMs: Long
+    ): TextureOverlay? {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty() || durationMs < 400L) return null
+        val bmp = drawBrandingCardBitmap(cleanTitle, metaLine.trim())
+        val startUs = startOffsetMs.coerceAtLeast(0L) * 1000L
+        val endUs = (startOffsetMs + durationMs).coerceAtLeast(startOffsetMs + 400L) * 1000L
+        val fadeUs = 280_000L
+
+        return object : BitmapOverlay() {
+            override fun getBitmap(presentationTimeUs: Long): Bitmap = bmp
+
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+                if (presentationTimeUs < startUs || presentationTimeUs > endUs) {
+                    return OverlaySettings.Builder().setAlphaScale(0f).build()
+                }
+                val enter = ((presentationTimeUs - startUs).toFloat() / fadeUs).coerceIn(0f, 1f)
+                val exit = ((endUs - presentationTimeUs).toFloat() / fadeUs).coerceIn(0f, 1f)
+                return OverlaySettings.Builder()
+                    .setBackgroundFrameAnchor(0f, 0f)
+                    .setOverlayFrameAnchor(0f, 0f)
+                    .setAlphaScale(minOf(enter, exit))
+                    .build()
+            }
+        }
+    }
+
+    /**
+     * 底部 2px 细线播放进度条叠加层（预渲染 16 档独立 Bitmap，避免纹理复用脏写）。
+     */
+    fun createProgressBarOverlay(
+        clipGlobalStartMs: Long,
+        clipDurationMs: Long,
+        totalTimelineMs: Long
+    ): TextureOverlay? {
+        if (totalTimelineMs <= 0L || clipDurationMs <= 0L) return null
+        val steps = 16
+        val w = 720
+        val h = 10
+        val bitmaps = (0..steps).map { s ->
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            val trackPaint = Paint().apply { color = Color.argb(90, 255, 255, 255) }
+            val fillPaint = Paint().apply { color = Color.argb(235, 96, 165, 250) }
+            canvas.drawRect(0f, 3f, w.toFloat(), 7f, trackPaint)
+            val frac = s.toFloat() / steps.toFloat()
+            if (frac > 0f) {
+                canvas.drawRect(0f, 2f, w * frac, 8f, fillPaint)
+            }
+            bmp
+        }
+        return object : BitmapOverlay() {
+            private fun stepFor(presentationTimeUs: Long): Int {
+                val globalMs = clipGlobalStartMs + presentationTimeUs / 1_000L
+                val frac = (globalMs.toFloat() / totalTimelineMs.toFloat()).coerceIn(0f, 1f)
+                return (frac * steps).toInt().coerceIn(0, steps)
+            }
+
+            override fun getBitmap(presentationTimeUs: Long): Bitmap = bitmaps[stepFor(presentationTimeUs)]
+
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings =
+                OverlaySettings.Builder()
+                    .setBackgroundFrameAnchor(0f, -0.96f)
+                    .setOverlayFrameAnchor(0f, 0f)
+                    .setAlphaScale(0.95f)
+                    .build()
+        }
+    }
+
+    private fun drawBrandingCardBitmap(title: String, meta: String): Bitmap {
+        val w = 720
+        val h = 210
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(215, 15, 23, 42) }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+            color = Color.argb(120, 255, 255, 255)
+        }
+        val accentPaint = Paint().apply { color = Color.rgb(96, 165, 250) }
+        canvas.drawRoundRect(RectF(10f, 10f, w - 10f, h - 10f), 26f, 26f, bgPaint)
+        canvas.drawRoundRect(RectF(10f, 10f, w - 10f, h - 10f), 26f, 26f, borderPaint)
+        canvas.drawRect(w / 2f - 28f, 44f, w / 2f + 28f, 49f, accentPaint)
+
+        val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 44f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        }
+        val titleShow = if (title.length > 16) title.take(16) + "…" else title
+        canvas.drawText(titleShow, w / 2f, 114f, titlePaint)
+
+        if (meta.isNotBlank()) {
+            val metaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(215, 203, 213, 225)
+                textSize = 23f
+                textAlign = Paint.Align.CENTER
+            }
+            val metaShow = if (meta.length > 28) meta.take(28) + "…" else meta
+            canvas.drawText(metaShow, w / 2f, 158f, metaPaint)
+        }
+        return bmp
+    }
 }

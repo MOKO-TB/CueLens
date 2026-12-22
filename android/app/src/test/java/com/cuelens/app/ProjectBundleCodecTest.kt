@@ -231,4 +231,24 @@ class ProjectBundleCodecTest {
         assertNull(decoded.clips[0].userShotType)
         assertNull(decoded.clips[0].userQualityLabel)
     }
+
+    @Test
+    fun snapshot_roundTripsAndRemapsRecipePresets() {
+        val preset = com.cuelens.app.preset.RecipePreset(
+            id = "user_preset_1",
+            name = "夜景胶片",
+            colorLut = "WARM_FILM",
+            ambienceType = "CITY_AMBIENCE",
+            progressBarEnabled = true
+        )
+        val snap = sampleSnapshot().copy(recipePresets = listOf(preset))
+        val decoded = ProjectBundleCodec.decodeSnapshot(ProjectBundleCodec.encodeSnapshot(snap))
+        assertEquals(1, decoded.recipePresets.size)
+        assertEquals("夜景胶片", decoded.recipePresets[0].name)
+        assertEquals("CITY_AMBIENCE", decoded.recipePresets[0].ambienceType)
+
+        val remapped = ProjectBundleCodec.remapIdsForImport(decoded, 777L, emptyMap(), emptyMap())
+        assertEquals(1, remapped.recipePresets.size)
+        assertEquals("user_preset_1", remapped.recipePresets[0].id)
+    }
 }

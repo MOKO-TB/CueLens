@@ -115,6 +115,7 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         super.onCreate(savedInstanceState)
+        com.cuelens.app.util.LocalCrashLogger.install(this)
         val vm = ViewModelProvider(this)[MainViewModel::class.java]
         // 仅在首次创建时消费启动 Intent；配置变更 / 进程重建恢复界面时不重复弹出缺口报告等弹层。
         if (savedInstanceState == null) {

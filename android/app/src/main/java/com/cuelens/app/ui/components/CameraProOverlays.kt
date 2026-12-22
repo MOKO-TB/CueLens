@@ -171,8 +171,11 @@ fun PreRollCheckStrip(
 @Composable
 fun TimelapseModeBar(
     state: TimelapseSessionState,
+    autoRunning: Boolean = false,
     onSelectMode: (CaptureTimelapseMode) -> Unit,
     onCaptureFrame: () -> Unit,
+    onToggleAuto: () -> Unit = {},
+    onEncodeToClip: () -> Unit = {},
     onReset: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -191,7 +194,11 @@ fun TimelapseModeBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "定格/延时 · 已采 ${state.capturedFrames} 帧（约 ${"%.1f".format(state.estimatedOutputSec)}s）",
+                text = when {
+                    state.isEncoding -> "正在合成定格/延时 MP4…"
+                    state.statusMessage.isNotBlank() -> state.statusMessage
+                    else -> "定格/延时 · 已采 ${state.capturedFrames} 帧（约 ${"%.1f".format(state.estimatedOutputSec)}s）"
+                },
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color.White,
@@ -203,31 +210,51 @@ fun TimelapseModeBar(
                 text = "清零",
                 fontSize = 10.sp,
                 color = Color(0xFFFBBF24),
-                modifier = Modifier.clickable { onReset() }
+                modifier = Modifier.clickable(enabled = !state.isEncoding) { onReset() }
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
             CaptureTimelapseMode.entries.forEach { m ->
                 val active = m == state.mode
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(7.dp))
                         .background(if (active) CueColors.AccentBlue else Color(0x28FFFFFF))
-                        .clickable { onSelectMode(m) }
-                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                        .clickable(enabled = !state.isEncoding) { onSelectMode(m) }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
                 ) {
-                    Text(m.label, fontSize = 9.sp, color = Color.White, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal)
+                    Text(m.label, fontSize = 9.sp, color = Color.White, fontWeight = if (active) FontWeight.Bold else FontWeight.Normal, maxLines = 1, softWrap = false)
                 }
             }
             Spacer(Modifier.weight(1f))
+            if (state.mode != CaptureTimelapseMode.STOP_MOTION) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (autoRunning) Color(0xFFFB7185) else Color(0xFF38BDF8))
+                        .clickable(enabled = !state.isEncoding) { onToggleAuto() }
+                        .padding(horizontal = 7.dp, vertical = 4.dp)
+                ) {
+                    Text(if (autoRunning) "停" else "自动", fontSize = 9.sp, color = Color(0xFF0F172A), fontWeight = FontWeight.Bold)
+                }
+            }
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(7.dp))
                     .background(Color(0xFF34D399))
-                    .clickable { onCaptureFrame() }
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                    .clickable(enabled = !state.isEncoding) { onCaptureFrame() }
+                    .padding(horizontal = 7.dp, vertical = 4.dp)
             ) {
-                Text("抓帧", fontSize = 10.sp, color = Color(0xFF0F172A), fontWeight = FontWeight.Bold)
+                Text("抓帧", fontSize = 9.sp, color = Color(0xFF0F172A), fontWeight = FontWeight.Bold)
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (state.capturedFrames >= 2 && !state.isEncoding) Color.White else Color(0x44FFFFFF))
+                    .clickable(enabled = state.capturedFrames >= 2 && !state.isEncoding) { onEncodeToClip() }
+                    .padding(horizontal = 7.dp, vertical = 4.dp)
+            ) {
+                Text("合成", fontSize = 9.sp, color = Color(0xFF0F172A), fontWeight = FontWeight.Bold)
             }
         }
     }

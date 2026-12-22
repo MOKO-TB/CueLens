@@ -8,6 +8,7 @@ import com.cuelens.app.data.SfxEventEntity
 import com.cuelens.app.data.ShotSlotEntity
 import com.cuelens.app.data.SubtitleCueEntity
 import com.cuelens.app.data.TimelineVersionEntity
+import com.cuelens.app.preset.RecipePreset
 
 data class BundleTableCounts(
     val slots: Int = 0,
@@ -40,7 +41,8 @@ data class ProjectBundleSnapshot(
     val motionOverlays: List<MotionOverlayEntity>,
     val sfxEvents: List<SfxEventEntity>,
     val subtitleCues: List<SubtitleCueEntity>,
-    val timelineVersions: List<TimelineVersionEntity>
+    val timelineVersions: List<TimelineVersionEntity>,
+    val recipePresets: List<RecipePreset> = emptyList()
 )
 
 data class BundleExportResult(

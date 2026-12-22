@@ -1678,6 +1678,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _agentChatMessages.value = emptyList()
         _otioExportPath.value = null
         _liveDirectorHint.value = null
+        _ambienceType.value = loadAmbienceTypeForProject(projectId)
         if (targetTab != null) {
             _currentTab.value = targetTab
         }
@@ -4745,6 +4746,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             customBgmPath = snap.customBgmPath,
             colorLut = snap.colorLut,
             aspectRatio = ratio,
+            ambiencePath = activeAmbiencePath(snap.projectId),
+            ambienceGain = _ambienceType.value.defaultGain.takeIf { it > 0f } ?: 0.10f,
+            reframeMode = _reframeMode.value,
+            brandingConfig = _brandingConfig.value,
             blurPasserbyFaces = snap.blurPasserbyFaces,
             motionOverlays = snap.motionOverlays,
             sfxEvents = snap.sfxEvents,
@@ -4860,6 +4865,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             customBgmPath = project.customBgmPath,
             colorLut = colorLut,
             aspectRatio = aspectRatio,
+            ambiencePath = activeAmbiencePath(projectId),
+            ambienceGain = _ambienceType.value.defaultGain.takeIf { it > 0f } ?: 0.10f,
+            reframeMode = _reframeMode.value,
+            brandingConfig = _brandingConfig.value,
             blurPasserbyFaces = blurPasserby,
             motionOverlays = motionOverlays,
             sfxEvents = sfxEvents,
@@ -5177,11 +5186,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .apply()
     }
 
+    private fun activeAmbiencePath(projectId: Long): String =
+        extraPrefs.getString("ambience_path_$projectId", "").orEmpty()
+
+    private fun loadAmbienceTypeForProject(projectId: Long): AmbienceBedType {
+        val raw = extraPrefs.getString("ambience_type_$projectId", AmbienceBedType.OFF.name).orEmpty()
+        return runCatching { AmbienceBedType.valueOf(raw) }.getOrDefault(AmbienceBedType.OFF)
+    }
+
     fun selectAmbienceBed(type: AmbienceBedType) {
         _ambienceType.value = type
         val project = activeProject.value ?: return
         if (type == AmbienceBedType.OFF) {
-            _storyDocMessage.value = "已关闭程序化环境声床"
+            extraPrefs.edit()
+                .remove("ambience_path_${project.id}")
+                .putString("ambience_type_${project.id}", type.name)
+                .apply()
+            _storyDocMessage.value = "已关闭独立环境声床（不影响原有 BGM）"
             return
         }
         val app = getApplication<Application>()
@@ -5191,16 +5212,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val outDir = File(app.filesDir, "bgm").apply { mkdirs() }
                 val outFile = File(outDir, "ambience_${type.name.lowercase()}_${System.currentTimeMillis()}.wav")
                 withContext(Dispatchers.Default) { AmbienceBedSynth.writeWavFile(outFile, durMs, type) }
-                withContext(Dispatchers.IO) {
-                    repository.updateProjectCustomBgm(
-                        projectId = project.id,
-                        path = outFile.absolutePath,
-                        name = "环境声床·${type.label}",
-                        bpm = 0,
-                        beatsJson = "[]"
-                    )
-                }
-                _storyDocMessage.value = "已合成并绑定免版权环境声床：${type.label}"
+                extraPrefs.edit()
+                    .putString("ambience_path_${project.id}", outFile.absolutePath)
+                    .putString("ambience_type_${project.id}", type.name)
+                    .apply()
+                _storyDocMessage.value = "已绑定独立环境声床：${type.label}（导出时与 BGM、人声三层混音）"
             } catch (e: Exception) {
                 _storyDocMessage.value = "合成环境声床失败：${e.message ?: "请重试"}"
             }
@@ -5238,7 +5254,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             runCatching { SubtitleStylePreset.valueOf(preset.subtitleStyle) }.getOrNull()?.let { repository.updateProjectSubtitleStyle(projectId, it) }
             runCatching { BgmTrack.valueOf(preset.bgmTrack) }.getOrNull()?.let { repository.updateProjectBgm(projectId, it) }
             runCatching { ExportAspectRatio.valueOf(preset.aspectRatio) }.getOrNull()?.let { repository.updateProjectAspectRatio(projectId, it) }
-            runCatching { AmbienceBedType.valueOf(preset.ambienceType) }.getOrNull()?.let { _ambienceType.value = it }
+            runCatching { AmbienceBedType.valueOf(preset.ambienceType) }.getOrNull()?.let { ambType ->
+                selectAmbienceBed(ambType)
+            }
             updateBrandingConfig(_brandingConfig.value.copy(progressBarEnabled = preset.progressBarEnabled))
             _previewRevision.value += 1
             _storyDocMessage.value = "已套用剪辑配方「${preset.name}」"
@@ -5254,8 +5272,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             try {
                 _bundleMessage.value = "正在打包「${project.title}」…"
-                val snapshot = withContext(Dispatchers.IO) { repository.exportProjectDataSnapshot(project.id) }
-                    ?: throw IllegalStateException("工程数据不存在")
+                val snapshot = withContext(Dispatchers.IO) {
+                    repository.exportProjectDataSnapshot(project.id)?.copy(
+                        recipePresets = _recipePresets.value.filter { !it.id.startsWith("builtin_") }
+                    )
+                } ?: throw IllegalStateException("工程数据不存在")
                 val result = ProjectBundleManager.exportBundle(app, snapshot, includeMedia = true)
                 _lastBundlePath.value = result.filePath
                 val mb = result.byteSize / (1024.0 * 1024.0)
@@ -5272,6 +5293,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 _bundleMessage.value = "正在校验并导入工程包…"
                 val verified = ProjectBundleManager.readAndVerifyBundle(app, uri)
+                if (verified.snapshot.recipePresets.isNotEmpty()) {
+                    val existing = _recipePresets.value.filter { !it.id.startsWith("builtin_") }
+                    val merged = (existing + verified.snapshot.recipePresets).distinctBy { it.id }
+                    extraPrefs.edit().putString("recipe_presets_json", RecipePresetCodec.encodeList(merged)).apply()
+                    _recipePresets.value = RecipePresetCodec.BUILT_IN + merged
+                }
                 val result = withContext(Dispatchers.IO) { repository.importProjectFromBundle(verified) }
                 selectProject(result.newProjectId, CueTab.PROJECTS)
                 val missingHint = if (result.missingMediaCount > 0) "（${result.missingMediaCount} 个媒体文件未在包内）" else ""

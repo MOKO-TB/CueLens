@@ -90,4 +90,21 @@ class SmartReframeEngineTest {
         assertTrue(plan.averageCenterX > 0.65f)
         assertTrue(plan.summary.contains("偏右"))
     }
+
+    @Test
+    fun computeSubjectCenterXFromLuma_detectsRightSideSubjectAndFlatFallback() {
+        val w = 24
+        val h = 16
+        val flat = IntArray(w * h) { 100 }
+        assertEquals(0.5f, SmartReframeEngine.computeSubjectCenterXFromLuma(flat, w, h), 0.001f)
+
+        val rightBox = IntArray(w * h) { 20 }
+        for (y in 4 until 12) {
+            for (x in 15 until 22) {
+                rightBox[y * w + x] = 240
+            }
+        }
+        val cx = SmartReframeEngine.computeSubjectCenterXFromLuma(rightBox, w, h)
+        assertTrue(cx > 0.62f)
+    }
 }

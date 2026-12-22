@@ -162,7 +162,9 @@ import com.cuelens.app.command.VoiceCommandTargetResolver
 import com.cuelens.app.command.VoiceSlotOption
 import com.cuelens.app.camera.PreRollCheckEngine
 import com.cuelens.app.timelapse.CaptureTimelapseMode
+import com.cuelens.app.timelapse.TimelapseEncoder
 import com.cuelens.app.timelapse.TimelapseSessionState
+import kotlinx.coroutines.launch
 import com.cuelens.app.director.AudioOutputRoute
 import com.cuelens.app.director.EarbudBlindAction
 import com.cuelens.app.director.EarbudDirectorEngine
@@ -675,6 +677,25 @@ fun CameraCueScreen(
     var falseColorBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var showTimelapseBar by remember { mutableStateOf(false) }
     var timelapseState by remember { mutableStateOf(TimelapseSessionState()) }
+    var timelapseAutoRunning by remember { mutableStateOf(false) }
+    var timelapseEncodeNonce by remember { mutableIntStateOf(0) }
+    var timelapseCaptureNonce by remember { mutableIntStateOf(0) }
+    val timelapseDir = remember { File(context.filesDir, "timelapse").apply { mkdirs() } }
+    val timelapseFrames = remember { mutableStateListOf<File>() }
+    LaunchedEffect(timelapseDir) {
+        val restored = withContext(Dispatchers.IO) {
+            timelapseDir.listFiles { f -> f.isFile && f.extension.equals("jpg", ignoreCase = true) && f.length() > 0L }
+                ?.sortedBy { it.name }
+                .orEmpty()
+        }
+        if (restored.isNotEmpty() && timelapseFrames.isEmpty()) {
+            timelapseFrames.addAll(restored)
+            timelapseState = timelapseState.copy(capturedFrames = timelapseFrames.size)
+        }
+    }
+    var hudCompactMode by remember {
+        mutableStateOf(cameraPrefs.getBoolean("camera_hud_compact_mode", false))
+    }
     val framingCoachTracker = remember { FramingCoachTracker() }
     var framingCoachState by remember { mutableStateOf<FramingCoachState?>(null) }
     // 水平仪最新角度（非 Compose State，避免传感器 60ms 更新触发重组；仅供 ImageAnalysis 节流帧读取）
@@ -1720,8 +1741,28 @@ fun CameraCueScreen(
                         }
                     }
 
-                    // 3×2 对称开关组：AI 看图 / 耳机提示 / 提词器；网格与水平仪 / 取景教练 / 幽灵叠影
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    // 3×2 对称开关组：AI 看图 / 耳机提示 / 提词器；网格与水平仪 / 取景教练 / 幽灵叠影 + 简洁/展开切换
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
+                        StudioPill(
+                            onClick = {
+                                val next = !hudCompactMode
+                                hudCompactMode = next
+                                cameraPrefs.edit().putBoolean("camera_hud_compact_mode", next).apply()
+                            },
+                            containerColor = if (hudCompactMode) CueColors.InkPrimary else CueColors.HudSurface,
+                            borderColor = CueColors.BorderHairline,
+                            horizontalPadding = 9.dp,
+                            verticalPadding = 3.dp
+                        ) {
+                            Text(
+                                text = if (hudCompactMode) "展开工具" else "简洁视野",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (hudCompactMode) CueColors.OnInkPrimary else CueColors.InkPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             StudioPill(
                                 onClick = { onToggleLiveDirector(!vlmConfig.aiLiveDirectorEnabled) },
@@ -1973,22 +2014,24 @@ fun CameraCueScreen(
                     }
                 }
 
-                // 语音口令状态行：实时显示监听 / 暂停原因（点按切换开关），右侧进入关键词设置
-                VoiceCommandStatusRow(
-                    enabled = voiceCommandEnabled,
-                    mode = voiceCommandMicMode,
-                    captureError = voiceCaptureError,
-                    onToggle = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        // 重新开启时重置“录像共享麦克风不可用”标记，允许再次尝试（例如换用其他录音设备后）
-                        if (!voiceCommandEnabled) {
-                            sharedCaptureSupported = true
-                            voiceCaptureError = null
-                        }
-                        onToggleVoiceCommand(!voiceCommandEnabled)
-                    },
-                    onOpenSettings = { showVoiceCommandDialog = true }
-                )
+                // 语音口令状态行：简洁视野下折叠收起，减少小屏取景遮挡
+                AnimatedVisibility(visible = !hudCompactMode) {
+                    VoiceCommandStatusRow(
+                        enabled = voiceCommandEnabled,
+                        mode = voiceCommandMicMode,
+                        captureError = voiceCaptureError,
+                        onToggle = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            // 重新开启时重置“录像共享麦克风不可用”标记，允许再次尝试（例如换用其他录音设备后）
+                            if (!voiceCommandEnabled) {
+                                sharedCaptureSupported = true
+                                voiceCaptureError = null
+                            }
+                            onToggleVoiceCommand(!voiceCommandEnabled)
+                        },
+                        onOpenSettings = { showVoiceCommandDialog = true }
+                    )
+                }
 
                 // 口令识别轻量反馈横幅：展示动作、口令、匹配方式、规则置信度与识别来源，自动消失
                 AnimatedVisibility(visible = voiceCommandFeedback != null) {
@@ -2118,55 +2161,131 @@ fun CameraCueScreen(
                         stabilityScore = liveMetrics.stabilityScore
                     )
                 }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
-                        PreRollCheckStrip(report = preRollReport)
-                        if (falseColorEnabled) {
-                            FalseColorLegendBar()
-                        } else {
-                            StudioPill(
-                                onClick = { showTimelapseBar = !showTimelapseBar },
-                                containerColor = if (showTimelapseBar) CueColors.AccentBlue else Color(0xB80F172A),
-                                horizontalPadding = 8.dp,
-                                verticalPadding = 3.dp,
-                                cornerRadius = 8.dp
-                            ) {
-                                Text(
-                                    text = if (showTimelapseBar) "收起定格/延时" else "定格/延时拍",
-                                    fontSize = 9.sp,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
+                // 定格 / 延时真实抓帧与 MP4 合成协程
+                LaunchedEffect(timelapseCaptureNonce) {
+                    if (timelapseCaptureNonce == 0) return@LaunchedEffect
+                    val bmp = runCatching { previewView.bitmap }.getOrNull()
+                    if (bmp == null) {
+                        timelapseState = timelapseState.copy(statusMessage = "未取到预览画面，请稍后重试")
+                        return@LaunchedEffect
                     }
-                    Spacer(Modifier.width(6.dp))
-                    MiniLumaHistogramHud(
-                        bins = liveMetrics.lumaHistogram,
-                        falseColorEnabled = falseColorEnabled,
-                        onToggleFalseColor = { falseColorEnabled = !falseColorEnabled }
-                    )
+                    val saved = TimelapseEncoder.saveFrameJpeg(timelapseDir, timelapseFrames.size + 1, bmp)
+                    if (saved != null) {
+                        timelapseFrames.add(saved)
+                        timelapseState = timelapseState.copy(
+                            capturedFrames = timelapseFrames.size,
+                            statusMessage = ""
+                        )
+                    } else {
+                        timelapseState = timelapseState.copy(statusMessage = "保存帧失败，请检查存储空间")
+                    }
                 }
-                AnimatedVisibility(visible = showTimelapseBar) {
-                    TimelapseModeBar(
-                        state = timelapseState,
-                        onSelectMode = { mode -> timelapseState = timelapseState.copy(mode = mode) },
-                        onCaptureFrame = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            timelapseState = timelapseState.copy(capturedFrames = timelapseState.capturedFrames + 1)
-                        },
-                        onReset = { timelapseState = timelapseState.copy(capturedFrames = 0) }
+                LaunchedEffect(timelapseAutoRunning, timelapseState.mode, showTimelapseBar) {
+                    if (!timelapseAutoRunning || !showTimelapseBar || timelapseState.mode == CaptureTimelapseMode.STOP_MOTION) {
+                        return@LaunchedEffect
+                    }
+                    val interval = timelapseState.mode.defaultIntervalMs.coerceAtLeast(1_000L)
+                    while (timelapseAutoRunning && showTimelapseBar) {
+                        timelapseCaptureNonce += 1
+                        delay(interval)
+                    }
+                }
+                LaunchedEffect(timelapseEncodeNonce) {
+                    if (timelapseEncodeNonce == 0 || timelapseFrames.size < 2) return@LaunchedEffect
+                    timelapseAutoRunning = false
+                    timelapseState = timelapseState.copy(isEncoding = true, statusMessage = "")
+                    val clipsDir = File(context.filesDir, "clips").apply { mkdirs() }
+                    val outFile = File(clipsDir, "timelapse_${System.currentTimeMillis()}.mp4")
+                    val encoded = TimelapseEncoder.encodeFramesToMp4(
+                        frameFiles = timelapseFrames.toList(),
+                        outFile = outFile,
+                        fps = timelapseState.mode.targetFps
                     )
+                    if (encoded != null) {
+                        val (mp4, durMs) = encoded
+                        onClipSaved(mp4.absolutePath, durMs, "${timelapseState.mode.label}合成（${timelapseFrames.size}帧）", "[]")
+                        TimelapseEncoder.clearFrames(timelapseDir)
+                        timelapseFrames.clear()
+                        timelapseState = timelapseState.copy(
+                            capturedFrames = 0,
+                            isEncoding = false,
+                            statusMessage = "已合成 MP4 并加入项目"
+                        )
+                    } else {
+                        timelapseState = timelapseState.copy(
+                            isEncoding = false,
+                            statusMessage = "合成失败，请重试或减少帧数"
+                        )
+                    }
                 }
 
-                // 电影级专业相机切换栏 & 专业状态 HUD（随拍 / 电影专业 + L/R 电平 + 编码存储）
-                ProCinemaTopHudBar(
+                AnimatedVisibility(visible = !hudCompactMode) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+                                PreRollCheckStrip(report = preRollReport)
+                                if (falseColorEnabled) {
+                                    FalseColorLegendBar()
+                                } else {
+                                    StudioPill(
+                                        onClick = { showTimelapseBar = !showTimelapseBar },
+                                        containerColor = if (showTimelapseBar) CueColors.AccentBlue else Color(0xB80F172A),
+                                        horizontalPadding = 8.dp,
+                                        verticalPadding = 3.dp,
+                                        cornerRadius = 8.dp
+                                    ) {
+                                        Text(
+                                            text = if (showTimelapseBar) "收起定格/延时" else "定格/延时拍",
+                                            fontSize = 9.sp,
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            MiniLumaHistogramHud(
+                                bins = liveMetrics.lumaHistogram,
+                                falseColorEnabled = falseColorEnabled,
+                                onToggleFalseColor = { falseColorEnabled = !falseColorEnabled }
+                            )
+                        }
+                        AnimatedVisibility(visible = showTimelapseBar) {
+                            TimelapseModeBar(
+                                state = timelapseState,
+                                autoRunning = timelapseAutoRunning,
+                                onSelectMode = { mode ->
+                                    timelapseAutoRunning = false
+                                    timelapseState = timelapseState.copy(mode = mode, statusMessage = "")
+                                },
+                                onCaptureFrame = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    timelapseCaptureNonce += 1
+                                },
+                                onToggleAuto = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    timelapseAutoRunning = !timelapseAutoRunning
+                                },
+                                onEncodeToClip = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    timelapseEncodeNonce += 1
+                                },
+                                onReset = {
+                                    timelapseAutoRunning = false
+                                    TimelapseEncoder.clearFrames(timelapseDir)
+                                    timelapseFrames.clear()
+                                    timelapseState = timelapseState.copy(capturedFrames = 0, statusMessage = "")
+                                }
+                            )
+                        }
+                        // 电影级专业相机切换栏 & 专业状态 HUD（随拍 / 电影专业 + L/R 电平 + 编码存储）
+                        ProCinemaTopHudBar(
                     proSettings = proSettings,
                     liveMetrics = liveMetrics,
                     isRecording = isRecording,
@@ -2189,6 +2308,8 @@ fun CameraCueScreen(
                     },
                     onRunAiCameraAdvice = requestAiAdvice
                 )
+                    }
+                }
 
                 AnimatedVisibility(visible = aiAdviceBanner != null && proSettings.enabled && aiAdviceState == null) {
                     StudioCard(

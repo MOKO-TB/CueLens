@@ -33,6 +33,10 @@ import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.cuelens.app.R
 import com.cuelens.app.audio.AudioMixPreRenderer
+import com.cuelens.app.branding.ExportBrandingBuilder
+import com.cuelens.app.branding.ExportBrandingConfig
+import com.cuelens.app.reframe.ReframeMode
+import com.cuelens.app.reframe.SmartReframeEngine
 import com.cuelens.app.audio.VoiceEnhanceAudioProcessor
 import com.cuelens.app.audio.VoiceEnhancePolicy
 import com.cuelens.app.data.ClipEntity
@@ -69,6 +73,10 @@ object LocalTimelineExporter {
         clips: List<ClipEntity>,
         bgmTrack: BgmTrack = BgmTrack.NONE,
         customBgmPath: String = "",
+        ambiencePath: String = "",
+        ambienceGain: Float = 0.12f,
+        reframeMode: ReframeMode = ReframeMode.CENTER,
+        brandingConfig: ExportBrandingConfig = ExportBrandingConfig(),
         colorLut: ColorLutPreset = ColorLutPreset.ORIGINAL,
         aspectRatio: ExportAspectRatio = ExportAspectRatio.ORIGINAL,
         blurPasserbyFaces: Boolean = false,
@@ -129,6 +137,8 @@ object LocalTimelineExporter {
                     bgmTrack = bgmTrack,
                     sfxEvents = sfxEvents,
                     customBgmPath = customBgmPath,
+                    ambiencePath = ambiencePath,
+                    ambienceGain = ambienceGain,
                     voiceEnhanceDspEnabled = voiceEnhanceDspEnabled
                 )
             }.getOrNull()
@@ -157,11 +167,40 @@ object LocalTimelineExporter {
             val rawVideoBytes = validClips.sumOf { File(it.filePath).length() }
             onTelemetry?.invoke(rawVideoBytes, totalFaceDetectMs, totalPasserbyCount)
 
+            // 竖屏智能构图 AUTO_SUBJECT：优先复用已标注同伴人脸中心，否则抽帧执行 Sobel 梯度重心估计
+            val autoSubjectCenterX = mutableMapOf<Long, Float>()
+            if (aspectRatio != ExportAspectRatio.ORIGINAL && reframeMode == ReframeMode.AUTO_SUBJECT) {
+                validClips.forEach { clip ->
+                    val pts = EdgeFacePrivacyEngine.parseExemptCenters(clip.exemptFaceCentersJson)
+                    val cx = if (pts.isNotEmpty()) {
+                        pts.map { it.first }.average().toFloat().coerceIn(0f, 1f)
+                    } else {
+                        estimateClipSubjectCenterX(clip)
+                    }
+                    autoSubjectCenterX[clip.id] = cx
+                }
+            }
+
             mainHandler.post {
                 try {
                     val motionsByClip = motionOverlays.groupBy { it.clipId }
                     val cuesByClip = subtitleCues.groupBy { it.clipId }
-                    val videoItems = validClips.map { clip ->
+                    val totalTimelineMs = validClips.sumOf { c ->
+                        val e = if (c.trimEndMs > 0L) c.trimEndMs else c.durationMs
+                        val s = c.trimStartMs.coerceIn(0L, (c.durationMs - 500L).coerceAtLeast(0L))
+                        val se = e.coerceIn((s + 500L).coerceAtMost(c.durationMs), c.durationMs)
+                        ((se - s).coerceAtLeast(500L) / c.speed.coerceIn(0.5f, 2.0f)).toLong()
+                    }.coerceAtLeast(500L)
+                    val brandingSummary = ExportBrandingBuilder.buildSummary(
+                        projectTitle = projectTitle,
+                        verifiedLocation = "",
+                        dateLabel = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()),
+                        includedClipCount = validClips.size,
+                        totalDurationMs = totalTimelineMs
+                    )
+                    var globalCursorMs = 0L
+                    val videoItems = validClips.mapIndexed { clipIdx, clip ->
+                        val clipGlobalStartMs = globalCursorMs
                         val file = File(clip.filePath)
                         val mediaItemBuilder = MediaItem.Builder().setUri(Uri.fromFile(file))
 
@@ -253,8 +292,24 @@ object LocalTimelineExporter {
                             })
                         }
 
-                        // 2) 多画幅统一裁切缩放（9:16 / 16:9 / 3:4）
+                        // 2) 智能构图平移（9:16 / 3:4 裁切时按主体重心/三分线安全平移）+ 多画幅统一裁切缩放
                         if (aspectRatio != ExportAspectRatio.ORIGINAL && aspectRatio.width > 0 && aspectRatio.height > 0) {
+                            if (reframeMode != ReframeMode.CENTER) {
+                                val targetAr = aspectRatio.width.toFloat() / aspectRatio.height.toFloat()
+                                val centerX = when (reframeMode) {
+                                    ReframeMode.LEFT_THIRD -> 0.33f
+                                    ReframeMode.RIGHT_THIRD -> 0.67f
+                                    ReframeMode.AUTO_SUBJECT -> autoSubjectCenterX[clip.id] ?: 0.5f
+                                    ReframeMode.CENTER -> 0.5f
+                                }
+                                val rawTx = SmartReframeEngine.computeTranslateXForCenter(centerX, 16f / 9f, targetAr)
+                                val safeTx = (rawTx * 0.45f).coerceIn(-0.32f, 0.32f)
+                                if (abs(safeTx) > 0.01f) {
+                                    videoEffects.add(MatrixTransformation {
+                                        android.graphics.Matrix().apply { postTranslate(safeTx, 0f) }
+                                    })
+                                }
+                            }
                             videoEffects.add(
                                 Presentation.createForWidthAndHeight(
                                     aspectRatio.width,
@@ -265,8 +320,10 @@ object LocalTimelineExporter {
                         }
 
                         val clipSpeed = clip.speed.coerceIn(0.5f, 2.0f)
+                        val clipOutDurMs = (sourceClipDurMs / clipSpeed).toLong().coerceAtLeast(300L)
+                        globalCursorMs += clipOutDurMs
 
-                        // 3) 叠层效果（自动路人脱敏 + 字幕 + 动效 + 转场 + AI 角标）放在变速前，确保时间轴精确对齐
+                        // 3) 叠层效果（自动路人脱敏 + 字幕 + 动效 + 转场 + AI 角标 + 片头/片尾/细线进度条）放在变速前，确保时间轴精确对齐
                         //    （手动脱敏框已在 1.5) 步骤前置到画面变换之前，与自动脱敏并存）
                         val overlays = buildOverlaysForClip(
                             clip = clip,
@@ -277,7 +334,13 @@ object LocalTimelineExporter {
                             passerbyRegions = passerbyByClip[clip.id].orEmpty(),
                             subtitleStyle = subtitleStyle,
                             burnSubtitlesAndBadge = burnSubtitlesAndBadge,
-                            aiDisclosureEnabled = aiDisclosureEnabled
+                            aiDisclosureEnabled = aiDisclosureEnabled,
+                            brandingConfig = brandingConfig,
+                            brandingSummary = brandingSummary,
+                            isFirstClip = clipIdx == 0,
+                            isLastClip = clipIdx == validClips.lastIndex,
+                            clipGlobalStartMs = clipGlobalStartMs,
+                            totalTimelineMs = totalTimelineMs
                         )
                         if (overlays.isNotEmpty()) {
                             videoEffects.add(OverlayEffect(ImmutableList.copyOf(overlays)))
@@ -400,6 +463,36 @@ object LocalTimelineExporter {
         }
     }
 
+    /** 抽中间帧并下采样到 96×54，计算横向 Sobel 梯度重心作为自动构图焦点（纯端侧）。 */
+    private fun estimateClipSubjectCenterX(clip: ClipEntity): Float {
+        val file = File(clip.filePath)
+        if (!file.exists() || file.length() <= 0L) return 0.5f
+        val retriever = android.media.MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val endMs = if (clip.trimEndMs > 0L) clip.trimEndMs else clip.durationMs
+            val midMs = ((clip.trimStartMs.coerceAtLeast(0L) + endMs.coerceAtLeast(0L)) / 2L).coerceAtLeast(0L)
+            val raw = retriever.getFrameAtTime(midMs * 1000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: return 0.5f
+            val w = 96
+            val h = (raw.height * w / raw.width.coerceAtLeast(1)).coerceIn(32, 96)
+            val small = android.graphics.Bitmap.createScaledBitmap(raw, w, h, true)
+            if (small !== raw && !raw.isRecycled) raw.recycle()
+            val px = IntArray(w * h)
+            small.getPixels(px, 0, w, 0, 0, w, h)
+            if (!small.isRecycled) small.recycle()
+            val luma = IntArray(px.size) { i ->
+                val c = px[i]
+                (((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+            }
+            SmartReframeEngine.computeSubjectCenterXFromLuma(luma, w, h)
+        } catch (_: Throwable) {
+            0.5f
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
     fun resolveBgmResId(track: BgmTrack): Int? = when (track) {
         BgmTrack.NONE -> null
         BgmTrack.CAFE_LOFI -> R.raw.bgm_cafe_lofi
@@ -417,7 +510,13 @@ object LocalTimelineExporter {
         passerbyRegions: List<FaceRegion>,
         subtitleStyle: SubtitleStylePreset,
         burnSubtitlesAndBadge: Boolean,
-        aiDisclosureEnabled: Boolean
+        aiDisclosureEnabled: Boolean,
+        brandingConfig: ExportBrandingConfig = ExportBrandingConfig(),
+        brandingSummary: com.cuelens.app.branding.ExportBrandingSummary? = null,
+        isFirstClip: Boolean = false,
+        isLastClip: Boolean = false,
+        clipGlobalStartMs: Long = 0L,
+        totalTimelineMs: Long = 0L
     ): List<TextureOverlay> {
         val overlays = mutableListOf<TextureOverlay>()
 
@@ -460,6 +559,37 @@ object LocalTimelineExporter {
         // 3) 右上角 AI 辅助声明角标（按帧尺寸等比绘制的小圆角角标，不遮挡片头标题卡与字幕）
         if (aiDisclosureEnabled) {
             overlays.add(CanvasOverlayRenderer.createAiDisclosureBadgeOverlay())
+        }
+
+        // 4) 底部 2px 细线播放进度条
+        if (brandingConfig.progressBarEnabled && totalTimelineMs > 0L) {
+            CanvasOverlayRenderer.createProgressBarOverlay(
+                clipGlobalStartMs = clipGlobalStartMs,
+                clipDurationMs = sourceClipDurMs,
+                totalTimelineMs = totalTimelineMs
+            )?.let { overlays.add(it) }
+        }
+
+        // 5) 片头极简标题卡 / 片尾摘要卡
+        if (brandingSummary != null) {
+            if (brandingConfig.introCardEnabled && isFirstClip) {
+                CanvasOverlayRenderer.createBrandingCardOverlay(
+                    title = brandingSummary.introTitle,
+                    metaLine = brandingSummary.introMeta,
+                    startOffsetMs = 0L,
+                    durationMs = minOf(1_800L, sourceClipDurMs)
+                )?.let { overlays.add(it) }
+            }
+            if (brandingConfig.outroCardEnabled && isLastClip) {
+                val cardDur = minOf(1_800L, sourceClipDurMs)
+                val startMs = (sourceClipDurMs - cardDur).coerceAtLeast(0L)
+                CanvasOverlayRenderer.createBrandingCardOverlay(
+                    title = brandingSummary.outroHeadline,
+                    metaLine = brandingSummary.outroStatsLine,
+                    startOffsetMs = startMs,
+                    durationMs = cardDur
+                )?.let { overlays.add(it) }
+            }
         }
 
         return overlays

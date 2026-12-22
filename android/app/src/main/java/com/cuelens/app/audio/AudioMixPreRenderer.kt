@@ -31,14 +31,18 @@ object AudioMixPreRenderer {
         bgmTrack: BgmTrack,
         sfxEvents: List<SfxEventEntity>,
         customBgmPath: String = "",
+        ambiencePath: String = "",
+        ambienceGain: Float = 0.12f,
         voiceEnhanceDspEnabled: Boolean = false
     ): File? {
         val customFile = if (customBgmPath.isNotBlank()) File(customBgmPath) else null
         val hasCustomBgm = customFile != null && customFile.exists() && customFile.length() > 0L
+        val ambienceFile = if (ambiencePath.isNotBlank()) File(ambiencePath) else null
+        val hasAmbience = ambienceFile != null && ambienceFile.exists() && ambienceFile.length() > 0L
         val hasBgm = hasCustomBgm || bgmTrack != BgmTrack.NONE
         val hasSfx = sfxEvents.isNotEmpty()
         val hasVo = clips.any { it.voiceoverPath.isNotBlank() && File(it.voiceoverPath).exists() }
-        if (!hasBgm && !hasSfx && !hasVo) {
+        if (!hasBgm && !hasAmbience && !hasSfx && !hasVo) {
             return null
         }
 
@@ -92,6 +96,27 @@ object AudioMixPreRenderer {
                     }
                     val srcVal = bgmPcm[dst % bgmPcm.size]
                     mixBuffer[dst] += srcVal * baseGain * env
+                }
+            }
+        }
+
+        // 1.5) 混入独立环境声床 WAV（与 BGM 并存三层混音，口述段柔和压低至 0.55x）
+        if (hasAmbience) {
+            val ambPcm = runCatching { readWavFileResampled(ambienceFile!!, TARGET_RATE) }.getOrNull() ?: FloatArray(0)
+            if (ambPcm.isNotEmpty()) {
+                val safeGain = ambienceGain.coerceIn(0.02f, 0.30f)
+                segments.forEach { seg ->
+                    val hasSpeech = seg.clip.voiceNote.isNotBlank() ||
+                        seg.clip.shotType == ShotType.TALKING.name ||
+                        seg.clip.voiceoverPath.isNotBlank()
+                    val g = if (hasSpeech) safeGain * 0.55f else safeGain
+                    val startSample = ((seg.timelineStartMs * TARGET_RATE) / 1000L).toInt()
+                    val count = ((seg.durMs * TARGET_RATE) / 1000L).toInt().coerceAtLeast(1)
+                    for (k in 0 until count) {
+                        val dst = startSample + k
+                        if (dst >= totalSamples) break
+                        mixBuffer[dst] += ambPcm[dst % ambPcm.size] * g
+                    }
                 }
             }
         }

@@ -58,6 +58,37 @@ object SmartReframeEngine {
         return desired.coerceIn(-maxPan, maxPan)
     }
 
+    /**
+     * 基于灰度图横向 Sobel 梯度能量估计主体水平重心（0..1，纯 Kotlin 可 JVM 单测）。
+     * 画面平坦无明显边缘时回落到 0.5f。
+     */
+    fun computeSubjectCenterXFromLuma(grayLuma: IntArray, width: Int, height: Int): Float {
+        if (width < 3 || height < 3 || grayLuma.size < width * height) return 0.5f
+        var sumW = 0.0
+        var sumX = 0.0
+        val denom = (width - 1).coerceAtLeast(1).toDouble()
+        for (y in 1 until height - 1) {
+            val rowUp = (y - 1) * width
+            val rowMid = y * width
+            val rowDn = (y + 1) * width
+            for (x in 1 until width - 1) {
+                val p00 = grayLuma[rowUp + x - 1]
+                val p02 = grayLuma[rowUp + x + 1]
+                val p10 = grayLuma[rowMid + x - 1]
+                val p12 = grayLuma[rowMid + x + 1]
+                val p20 = grayLuma[rowDn + x - 1]
+                val p22 = grayLuma[rowDn + x + 1]
+                val gx = abs(-p00 + p02 - 2 * p10 + 2 * p12 - p20 + p22)
+                if (gx > 28) {
+                    val w = gx.toDouble()
+                    sumW += w
+                    sumX += w * (x / denom)
+                }
+            }
+        }
+        return if (sumW > 0.0) (sumX / sumW).toFloat().coerceIn(0f, 1f) else 0.5f
+    }
+
     fun buildClipPlan(
         clipId: Long,
         samples: List<ReframeFocusSample>,

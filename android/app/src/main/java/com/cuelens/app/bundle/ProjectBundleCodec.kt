@@ -8,6 +8,8 @@ import com.cuelens.app.data.SfxEventEntity
 import com.cuelens.app.data.ShotSlotEntity
 import com.cuelens.app.data.SubtitleCueEntity
 import com.cuelens.app.data.TimelineVersionEntity
+import com.cuelens.app.preset.RecipePreset
+import com.cuelens.app.preset.RecipePresetCodec
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -103,6 +105,9 @@ object ProjectBundleCodec {
         root.put("sfxEvents", JSONArray().apply { snapshot.sfxEvents.forEach { put(encodeSfx(it)) } })
         root.put("subtitleCues", JSONArray().apply { snapshot.subtitleCues.forEach { put(encodeSubtitle(it)) } })
         root.put("timelineVersions", JSONArray().apply { snapshot.timelineVersions.forEach { put(encodeVersion(it)) } })
+        if (snapshot.recipePresets.isNotEmpty()) {
+            root.put("recipePresets", JSONArray(RecipePresetCodec.encodeList(snapshot.recipePresets)))
+        }
         return root.toString()
     }
 
@@ -116,6 +121,7 @@ object ProjectBundleCodec {
         val sfx = decodeArray(root.optJSONArray("sfxEvents")) { decodeSfx(it) }
         val cues = decodeArray(root.optJSONArray("subtitleCues")) { decodeSubtitle(it) }
         val versions = decodeArray(root.optJSONArray("timelineVersions")) { decodeVersion(it) }
+        val presets = root.optJSONArray("recipePresets")?.toString()?.let { RecipePresetCodec.decodeList(it) }.orEmpty()
         return ProjectBundleSnapshot(
             project = project,
             slots = slots,
@@ -124,7 +130,8 @@ object ProjectBundleCodec {
             motionOverlays = motions,
             sfxEvents = sfx,
             subtitleCues = cues,
-            timelineVersions = versions
+            timelineVersions = versions,
+            recipePresets = presets
         )
     }
 
@@ -190,7 +197,8 @@ object ProjectBundleCodec {
             motionOverlays = remappedMotions,
             sfxEvents = remappedSfx,
             subtitleCues = remappedCues,
-            timelineVersions = remappedVersions
+            timelineVersions = remappedVersions,
+            recipePresets = snapshot.recipePresets
         )
     }
 
