@@ -10,11 +10,11 @@
 
 ## 下载与版本基线
 
-- **最新版本**：`v0.12.0`（前往 [Releases](https://github.com/MOKO-TB/CueLens/releases) 下载 `CueLens-v0.12.0-arm64-v8a.apk`）
+- **最新版本**：`v0.13.0`（前往 [Releases](https://github.com/MOKO-TB/CueLens/releases) 下载 `CueLens-v0.13.0-arm64-v8a.apk`）
 - **环境要求**：Android 8.0+（`minSdk 26` / `targetSdk 35` / `compileSdk 35`），安装包为 `arm64-v8a` 单架构
-- **单元测试**：**68 个 JVM 测试类共 923 项全部通过**（0 失败 / 0 错误 / 0 跳过）
+- **单元测试**：**80 个 JVM 测试类，970 项全部通过**（0 失败 / 0 错误 / 0 跳过）
 - **本地存储**：Room 数据库 **v18**（9 张表，已接入 `CueDatabaseMigrations` 增量迁移框架与 `MIGRATION_17_18` 幂等列校验）
-- **安装包体积**：`CueLens-v0.12.0-arm64-v8a.apk`（`149,164,153` 字节 ≈ `142.25 MiB`，内含约 78MB 离线中文语音模型，SHA-256 `173DDD739EEFB0F08E1A72C30A1DECD715A18BC54923F5C1E4FABD0F29C3F1D4`）
+- **安装包体积**：`CueLens-v0.13.0-arm64-v8a.apk`（`149,164,153` 字节 ≈ `142.25 MiB`，内含约 78MB 离线中文语音模型，SHA-256 `173DDD739EEFB0F08E1A72C30A1DECD715A18BC54923F5C1E4FABD0F29C3F1D4`）
 
 ---
 
@@ -78,3 +78,10 @@ cd android
 - **相机与媒体**：CameraX 1.4.0、Media3 (Transformer / ExoPlayer / Effect / Muxer) 1.4.1
 - **端侧推理与音频**：Sherpa-ONNX 2.0.4 (Paraformer-zh-small INT8)、自研轻量 ONNX 最小运行时、纯 Kotlin DSP 合成与能量分析
 - **存储与安全**：Room 2.6.1 (Schema v18 + 增量迁移)、Android Keystore AES-256-GCM
+
+## v0.13.0 新增亮点
+
+- **拍中增强**：运镜手感教练 & 恒速走廊（陀螺仪 + 加速度估算回退）、光影黄金时段 & 站位雷达、社媒竖屏 UI 遮挡安全区虚线框、全屏数字场记板（毫秒时间码 + 合成拍手声 + 白闪同步）
+- **智能效率**：语音「一句话自动打标签」（景别/锁定/主题规则抽取）、同伴拍单离线分享卡（`CUELENS-PLAN-1:` 短码零联网互传）、存储体检（孤儿文件安全清理）与 30 天安全回收站
+- **剪辑与导出**：全片「节奏 × 情绪」心电图与一键修波谷、杂志风双语关键词注脚卡（基于已核对事实，零幻觉）、动势顺剪（Match-on-Action）、导出前 6 项智能质检门禁
+- **体验与架构**：修复静止 16Hz 传感器重组、录中每秒 IPC、主线程磁盘 IO 及 28 处未加 key 列表引发的微卡顿；无损拆分 `EditStudioScreen.kt` 与 `CameraCueScreen.kt`

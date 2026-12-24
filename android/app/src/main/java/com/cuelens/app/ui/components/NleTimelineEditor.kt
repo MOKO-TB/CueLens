@@ -1217,7 +1217,7 @@ fun NleTimelineEditor(
                                 color = CueColors.InkPrimary
                             )
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)) { spd ->
+                                items(listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f), key = { it }) { spd ->
                                     val sel = kotlin.math.abs(selectedClip.speed - spd) < 0.05f
                                     StudioPill(
                                         onClick = { onUpdateSpeed(selectedClip.id, spd) },
@@ -1272,7 +1272,7 @@ fun NleTimelineEditor(
                             )
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 val fadePresets = listOf(0L to "无淡入淡出", 400L to "淡入淡出0.4s", 800L to "柔和0.8s", 1400L to "电影1.4s")
-                                items(fadePresets) { (fMs, fLabel) ->
+                                items(fadePresets, key = { it.first }) { (fMs, fLabel) ->
                                     val sel = selectedClip.audioFadeInMs == fMs && selectedClip.audioFadeOutMs == fMs
                                     StudioPill(
                                         onClick = { onUpdateAudioFades(selectedClip.id, fMs, fMs) },
@@ -1355,7 +1355,7 @@ fun NleTimelineEditor(
                                         cornerRadius = 8.dp
                                     ) { Text("水平镜像", fontSize = 11.sp, color = if (selectedClip.mirrorHorizontal) Color.White else CueColors.InkPrimary, maxLines = 1, softWrap = false) }
                                 }
-                                items(listOf(1.0f, 1.15f, 1.35f, 1.6f)) { z ->
+                                items(listOf(1.0f, 1.15f, 1.35f, 1.6f), key = { it }) { z ->
                                     val sel = kotlin.math.abs(selectedClip.scaleZoom - z) < 0.05f
                                     StudioPill(
                                         onClick = { onUpdateTransform(selectedClip.id, selectedClip.rotationDeg, selectedClip.mirrorHorizontal, z) },
@@ -1376,7 +1376,7 @@ fun NleTimelineEditor(
                                 color = CueColors.InkPrimary
                             )
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(KenBurnsMode.entries) { kb ->
+                                items(KenBurnsMode.entries, key = { it.name }) { kb ->
                                     val sel = KenBurnsMode.fromNameSafe(selectedClip.kenBurnsMode) == kb
                                     StudioPill(
                                         onClick = { onUpdateKenBurns(selectedClip.id, kb) },
@@ -1397,7 +1397,7 @@ fun NleTimelineEditor(
                                 color = CueColors.InkPrimary
                             )
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(ClipTransition.entries) { tr ->
+                                items(ClipTransition.entries, key = { it.name }) { tr ->
                                     val sel = ClipTransition.fromNameSafe(selectedClip.transitionType) == tr
                                     StudioPill(
                                         onClick = { onUpdateTransition(selectedClip.id, tr) },
@@ -1424,7 +1424,7 @@ fun NleTimelineEditor(
                                 color = CueColors.InkPrimary
                             )
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(listOf(CreativeFrameStyle.COMIC_INK, CreativeFrameStyle.WATERCOLOR, CreativeFrameStyle.POLAROID_FILM)) { cStyle ->
+                                items(listOf(CreativeFrameStyle.COMIC_INK, CreativeFrameStyle.WATERCOLOR, CreativeFrameStyle.POLAROID_FILM), key = { it.name }) { cStyle ->
                                     StudioPill(
                                         onClick = { onCreateStylizedCard(selectedClip, clipLocalSourceMs, cStyle) },
                                         containerColor = CueColors.TintLavenderSoft,
@@ -1443,7 +1443,7 @@ fun NleTimelineEditor(
                                         }
                                     }
                                 }
-                                items(MotionType.entries) { mt ->
+                                items(MotionType.entries, key = { it.name }) { mt ->
                                     StudioPill(
                                         onClick = {
                                             val title = selectedClip.voiceNote.take(10)
@@ -1457,7 +1457,7 @@ fun NleTimelineEditor(
                                         Text("+ ${mt.displayName}", fontSize = 10.sp, color = CueColors.AccentBlue, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
-                                items(listOf(SfxType.WHOOSH, SfxType.POP, SfxType.DING, SfxType.SHIMMER)) { sfx ->
+                                items(listOf(SfxType.WHOOSH, SfxType.POP, SfxType.DING, SfxType.SHIMMER), key = { it.name }) { sfx ->
                                     StudioPill(
                                         onClick = {
                                             val atOffset = (clipLocalSourceMs - selectedClip.trimStartMs).coerceAtLeast(100L)

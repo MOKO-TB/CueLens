@@ -44,7 +44,8 @@ object LocalDataInventory {
         "cuelens_feedback_panel",
         "cuelens_style_dna",
         "cuelens_privacy_consent",
-        "cuelens_widget_state"
+        "cuelens_widget_state",
+        "cuelens_recycle_bin"
     )
 
     suspend fun scan(context: Context, hasApiKey: Boolean): List<LocalDataCategory> =
@@ -57,7 +58,7 @@ object LocalDataInventory {
             val dbBytes = listOf("cuelens_local.db", "cuelens_local.db-wal", "cuelens_local.db-shm")
                 .sumOf { name -> File(app.getDatabasePath("cuelens_local.db").parentFile, name).length() }
 
-            val mediaDirs = listOf("clips", "thumbs", "voiceover", "sfx", "demo_clips", "bgm", "timelapse", "imported_bundles", "crash_logs")
+            val mediaDirs = listOf("clips", "thumbs", "voiceover", "sfx", "demo_clips", "bgm", "timelapse", "imported_bundles", "crash_logs", "recycle_bin")
             val mediaBytes = mediaDirs.sumOf { dirSize(File(app.filesDir, it)) }
             val mediaFiles = mediaDirs.sumOf { countFiles(File(app.filesDir, it)) }
 
@@ -92,7 +93,7 @@ object LocalDataInventory {
                 LocalDataCategory(
                     key = "media",
                     title = "原片副本、配乐、工程包与临时帧",
-                    location = "应用私有目录 files/clips · thumbs · voiceover · bgm · timelapse · imported_bundles · crash_logs",
+                    location = "应用私有目录 files/clips · thumbs · voiceover · bgm · timelapse · imported_bundles · crash_logs · recycle_bin",
                     sizeBytes = mediaBytes,
                     countLabel = "$mediaFiles 个文件",
                     detail = "相册导入的原片副本、现场录制原片、AI 配音 WAV、程序化配乐/环境声床、定格临时帧与导入的便携工程包媒体；系统相册原件不受影响。"

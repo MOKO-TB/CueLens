@@ -420,7 +420,7 @@ fun SemanticAlbumScreen(
 
         item(span = { GridItemSpan(colCount) }) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(AlbumFilter.entries) { filter ->
+                items(AlbumFilter.entries, key = { it.name }) { filter ->
                     val active = selectedFilter == filter
                     StudioPill(
                         onClick = { selectedFilter = filter },
@@ -673,5 +673,9 @@ fun SemanticAlbumScreen(
     }
 }
 
+private val albumDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+}
+
 private fun formatDateTime(ts: Long): String =
-    SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(ts))
+    albumDateFormatter.get()!!.format(Date(ts))

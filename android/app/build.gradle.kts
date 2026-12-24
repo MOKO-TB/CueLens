@@ -13,8 +13,8 @@ android {
         applicationId = "com.cuelens.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.11.0-preliminary-enhancements"
+        versionCode = 16
+        versionName = "0.13.0"
         ndk {
             val singleArm64 = (project.findProperty("singleArm64") as? String)?.toBoolean() == true
             abiFilters += if (singleArm64) listOf("arm64-v8a") else listOf("arm64-v8a", "x86_64")

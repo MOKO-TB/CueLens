@@ -160,7 +160,14 @@ import com.cuelens.app.command.VoiceCommandRuntime
 import com.cuelens.app.command.VoiceCommandSource
 import com.cuelens.app.command.VoiceCommandTargetResolver
 import com.cuelens.app.command.VoiceSlotOption
+import com.cuelens.app.camera.LightRadarEngine
 import com.cuelens.app.camera.PreRollCheckEngine
+import com.cuelens.app.camera.SocialSafeZone
+import com.cuelens.app.autotag.VoiceAutoTagEngine
+import com.cuelens.app.movement.CameraMovementEngine
+import com.cuelens.app.movement.CorridorStatus
+import com.cuelens.app.movement.MovementCoachState
+import com.cuelens.app.movement.MovementSample
 import com.cuelens.app.timelapse.CaptureTimelapseMode
 import com.cuelens.app.timelapse.TimelapseEncoder
 import com.cuelens.app.timelapse.TimelapseSessionState
@@ -218,7 +225,11 @@ import com.cuelens.app.ui.components.FalseColorLegendBar
 import com.cuelens.app.ui.components.FramingCoachBar
 import com.cuelens.app.ui.components.GhostMatchCutControlBar
 import com.cuelens.app.ui.components.GhostMatchCutOverlay
+import com.cuelens.app.ui.components.CameraMovementCoachHud
+import com.cuelens.app.ui.components.LightRadarStrip
+import com.cuelens.app.ui.components.DigitalClapperboardDialog
 import com.cuelens.app.ui.components.MiniLumaHistogramHud
+import com.cuelens.app.ui.components.SocialSafeZoneOverlay
 import com.cuelens.app.ui.components.PreRollCheckStrip
 import com.cuelens.app.ui.components.TimelapseModeBar
 import com.cuelens.app.ui.components.StudioCard
@@ -696,6 +707,19 @@ fun CameraCueScreen(
     var hudCompactMode by remember {
         mutableStateOf(cameraPrefs.getBoolean("camera_hud_compact_mode", false))
     }
+    var showMovementCoach by remember {
+        mutableStateOf(cameraPrefs.getBoolean("camera_movement_coach_enabled", false))
+    }
+    var socialSafeZone by remember {
+        val saved = cameraPrefs.getString("camera_social_safe_zone", SocialSafeZone.OFF.name)
+        mutableStateOf(SocialSafeZone.entries.firstOrNull { it.name == saved } ?: SocialSafeZone.OFF)
+    }
+    var showClapperboard by remember { mutableStateOf(false) }
+    var clapperTakeNumber by remember { mutableIntStateOf(1) }
+    val movementEngine = remember { CameraMovementEngine() }
+    var movementCoachState by remember { mutableStateOf(MovementCoachState()) }
+    var lastMovementUiPushMs by remember { mutableLongStateOf(0L) }
+    var lastMovementHapticMs by remember { mutableLongStateOf(0L) }
     val framingCoachTracker = remember { FramingCoachTracker() }
     var framingCoachState by remember { mutableStateOf<FramingCoachState?>(null) }
     // 水平仪最新角度（非 Compose State，避免传感器 60ms 更新触发重组；仅供 ImageAnalysis 节流帧读取）
@@ -776,7 +800,7 @@ fun CameraCueScreen(
         if (proSettings.enabled) {
             while (proSettings.enabled) {
                 vuTick = (vuTick + 1) % 100
-                delay(180L)
+                delay(280L)
             }
         }
     }
@@ -827,9 +851,13 @@ fun CameraCueScreen(
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent) {
                 val deg = computeHorizonAngleDeg(event.values[0], event.values[1], displayRotation)
-                horizonAngleDeg = horizonAngleDeg * 0.7f + deg * 0.3f
-                horizonTiltRef[0] = horizonAngleDeg
-                val isLevelNow = abs(horizonAngleDeg) <= 2.5f
+                val smoothed = horizonTiltRef[0] * 0.7f + deg * 0.3f
+                horizonTiltRef[0] = smoothed
+                // 仅在角度变化 >= 0.35° 或跨过水平阈值时才更新 Compose 状态，避免三脚架静止时 16Hz 全屏重组
+                val isLevelNow = abs(smoothed) <= 2.5f
+                if (abs(smoothed - horizonAngleDeg) >= 0.35f || isLevelNow != wasLeveled) {
+                    horizonAngleDeg = smoothed
+                }
                 if (isLevelNow && !wasLeveled && showGridAndLevel) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 }
@@ -841,6 +869,89 @@ fun CameraCueScreen(
         // 网格 / 水平仪或取景教练任一开启时才注册加速度计；两者都关闭即注销，避免无效耗电
         if ((showGridAndLevel || showFramingCoach) && accel != null) {
             sensorManager.registerListener(listener, accel, SensorManager.SENSOR_DELAY_UI)
+        }
+        onDispose {
+            sensorManager?.unregisterListener(listener)
+        }
+    }
+
+    // 运镜手感教练 & 恒速走廊：仅在开启时注册陀螺仪 / 线性加速度计（无陀螺仪时优雅回退至加速度计高通估算）
+    DisposableEffect(showMovementCoach, displayRotation) {
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        val gyro = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+        val linearAccel = sensorManager?.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
+        val accelFallback = if (gyro == null || linearAccel == null) {
+            sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        } else {
+            null
+        }
+        val useAccelOnly = gyro == null
+        var lastGyro = floatArrayOf(0f, 0f, 0f)
+        var lastLinAccelG = 0f
+        var gravity = floatArrayOf(0f, 0f, 0f)
+        var gravityInit = false
+
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                when (event.sensor.type) {
+                    Sensor.TYPE_GYROSCOPE -> {
+                        lastGyro[0] = event.values[0]
+                        lastGyro[1] = event.values[1]
+                        lastGyro[2] = event.values[2]
+                    }
+                    Sensor.TYPE_LINEAR_ACCELERATION -> {
+                        val ax = event.values[0]
+                        val ay = event.values[1]
+                        val az = event.values[2]
+                        lastLinAccelG = kotlin.math.sqrt(ax * ax + ay * ay + az * az) / 9.81f
+                    }
+                    Sensor.TYPE_ACCELEROMETER -> {
+                        if (!gravityInit) {
+                            gravity[0] = event.values[0]
+                            gravity[1] = event.values[1]
+                            gravity[2] = event.values[2]
+                            gravityInit = true
+                        }
+                        val alpha = 0.85f
+                        gravity[0] = alpha * gravity[0] + (1f - alpha) * event.values[0]
+                        gravity[1] = alpha * gravity[1] + (1f - alpha) * event.values[1]
+                        gravity[2] = alpha * gravity[2] + (1f - alpha) * event.values[2]
+                        val lx = event.values[0] - gravity[0]
+                        val ly = event.values[1] - gravity[1]
+                        val lz = event.values[2] - gravity[2]
+                        lastLinAccelG = kotlin.math.sqrt(lx * lx + ly * ly + lz * lz) / 9.81f
+                    }
+                }
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastMovementUiPushMs < 95L) return
+                lastMovementUiPushMs = nowMs
+                val next = movementEngine.pushSample(
+                    MovementSample(
+                        timeMs = nowMs,
+                        yawRate = lastGyro[1],
+                        pitchRate = lastGyro[0],
+                        rollRate = lastGyro[2],
+                        linearAccelG = lastLinAccelG,
+                        estimatedFromAccelOnly = useAccelOnly
+                    )
+                )
+                movementCoachState = next
+                if (recordingStarted && (next.isJerkySpike || next.status == CorridorStatus.TOO_FAST)) {
+                    if (nowMs - lastMovementHapticMs >= 1800L) {
+                        lastMovementHapticMs = nowMs
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                }
+            }
+
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+        }
+
+        if (showMovementCoach && sensorManager != null) {
+            movementEngine.reset()
+            gyro?.let { sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
+            linearAccel?.let { sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
+            accelFallback?.let { sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_GAME) }
         }
         onDispose {
             sensorManager?.unregisterListener(listener)
@@ -1280,6 +1391,7 @@ fun CameraCueScreen(
                 val outputOptions = FileOutputOptions.Builder(outFile).build()
                 recordingStartMs = System.currentTimeMillis()
                 activeBookmarks.clear()
+                if (showMovementCoach) movementEngine.reset()
                 recordingStarted = false
                 // 起录前先释放口令采集，保证 CameraX 录像音频链路先拿到麦克风；
                 // 收到 Start 事件后仲裁切到 LISTENING_SHARED，用独立 16kHz 采集与录像同应用共享麦克风
@@ -1295,12 +1407,18 @@ fun CameraCueScreen(
                         recordingStarted = false
                         val duration = (System.currentTimeMillis() - recordingStartMs).coerceAtLeast(1000L)
                         if (!event.hasError()) {
-                            val noteSnapshot = pendingVoiceNote
+                            val movementSummary = if (showMovementCoach) movementEngine.buildSummary() else null
+                            val autoTaggedNote = VoiceAutoTagEngine.parse(pendingVoiceNote).formattedNote
+                            val noteSnapshot = CameraMovementEngine.appendSummaryTag(autoTaggedNote, movementSummary)
                             val bmJson = AudioBeatDetector.encodeLongListJson(activeBookmarks.toList())
                             onClipSaved(outFile.absolutePath, duration, noteSnapshot, bmJson)
                             pendingVoiceNote = ""
                             activeBookmarks.clear()
-                            voiceStatusHint = "已保存片段！点「说场记」或继续拍下一镜"
+                            voiceStatusHint = if (movementSummary != null) {
+                                "已保存片段 · ${movementSummary.summaryTag}"
+                            } else {
+                                "已保存片段！点「说场记」或继续拍下一镜"
+                            }
                         } else {
                             cameraHudNote = "录制失败 (code=${event.error})"
                         }
@@ -1456,6 +1574,14 @@ fun CameraCueScreen(
             if (falseColorEnabled && falseColorBitmap != null) {
                 GhostMatchCutOverlay(
                     bitmap = falseColorBitmap,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // 社媒 9:16 竖屏 UI 遮挡安全区虚线框
+            if (socialSafeZone != SocialSafeZone.OFF) {
+                SocialSafeZoneOverlay(
+                    zone = socialSafeZone,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -2140,13 +2266,15 @@ fun CameraCueScreen(
                         delay(420L)
                     }
                 }
-                val preRollBattery = remember(recordingElapsedSec, clips.size) {
+                // 每 10 秒刷新一次电池与热状态 IPC，避免录中每秒跨进程查询引发微卡顿
+                val preRollBucket = recordingElapsedSec / 10
+                val preRollBattery = remember(preRollBucket, clips.size) {
                     val intent = runCatching { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
                     val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
                     val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100)?.takeIf { it > 0 } ?: 100
                     if (level >= 0) (level * 100 / scale) else -1
                 }
-                val preRollThermal = remember(recordingElapsedSec, clips.size) {
+                val preRollThermal = remember(preRollBucket, clips.size) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
                         runCatching { pm?.currentThermalStatus ?: 0 }.getOrDefault(0)
@@ -2231,21 +2359,79 @@ fun CameraCueScreen(
                                 if (falseColorEnabled) {
                                     FalseColorLegendBar()
                                 } else {
-                                    StudioPill(
-                                        onClick = { showTimelapseBar = !showTimelapseBar },
-                                        containerColor = if (showTimelapseBar) CueColors.AccentBlue else Color(0xB80F172A),
-                                        horizontalPadding = 8.dp,
-                                        verticalPadding = 3.dp,
-                                        cornerRadius = 8.dp
-                                    ) {
-                                        Text(
-                                            text = if (showTimelapseBar) "收起定格/延时" else "定格/延时拍",
-                                            fontSize = 9.sp,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        StudioPill(
+                                            onClick = { showTimelapseBar = !showTimelapseBar },
+                                            containerColor = if (showTimelapseBar) CueColors.AccentBlue else Color(0xB80F172A),
+                                            horizontalPadding = 8.dp,
+                                            verticalPadding = 3.dp,
+                                            cornerRadius = 8.dp
+                                        ) {
+                                            Text(
+                                                text = if (showTimelapseBar) "收起定格/延时" else "定格/延时拍",
+                                                fontSize = 9.sp,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                        StudioPill(
+                                            onClick = {
+                                                val next = !showMovementCoach
+                                                showMovementCoach = next
+                                                cameraPrefs.edit().putBoolean("camera_movement_coach_enabled", next).apply()
+                                            },
+                                            containerColor = if (showMovementCoach) Color(0xFF059669) else Color(0xB80F172A),
+                                            horizontalPadding = 8.dp,
+                                            verticalPadding = 3.dp,
+                                            cornerRadius = 8.dp
+                                        ) {
+                                            Text(
+                                                text = if (showMovementCoach) "运镜教练开" else "运镜教练",
+                                                fontSize = 9.sp,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                        StudioPill(
+                                            onClick = {
+                                                val next = socialSafeZone.next()
+                                                socialSafeZone = next
+                                                cameraPrefs.edit().putString("camera_social_safe_zone", next.name).apply()
+                                            },
+                                            containerColor = if (socialSafeZone != SocialSafeZone.OFF) Color(0xFF2563EB) else Color(0xB80F172A),
+                                            horizontalPadding = 8.dp,
+                                            verticalPadding = 3.dp,
+                                            cornerRadius = 8.dp
+                                        ) {
+                                            Text(
+                                                text = socialSafeZone.shortLabel,
+                                                fontSize = 9.sp,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                        StudioPill(
+                                            onClick = { showClapperboard = true },
+                                            containerColor = Color(0xB80F172A),
+                                            horizontalPadding = 8.dp,
+                                            verticalPadding = 3.dp,
+                                            cornerRadius = 8.dp
+                                        ) {
+                                            Text(
+                                                text = "场记板",
+                                                fontSize = 9.sp,
+                                                color = Color.White,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -2254,6 +2440,38 @@ fun CameraCueScreen(
                                 bins = liveMetrics.lumaHistogram,
                                 falseColorEnabled = falseColorEnabled,
                                 onToggleFalseColor = { falseColorEnabled = !falseColorEnabled }
+                            )
+                        }
+                        val lightHour = remember(recordingElapsedSec / 60) {
+                            java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                        }
+                        val lightRadar = remember(lightHour, liveMetrics.lumaHistogram) {
+                            LightRadarEngine.evaluate(lightHour, liveMetrics)
+                        }
+                        LightRadarStrip(report = lightRadar)
+                        AnimatedVisibility(visible = showMovementCoach) {
+                            CameraMovementCoachHud(state = movementCoachState)
+                        }
+                        if (showClapperboard) {
+                            val activeSlot = slots.firstOrNull { it.id == lockedSlotId }
+                                ?: slots.firstOrNull { !it.isCompleted }
+                                ?: slots.firstOrNull()
+                            val sceneIdx = if (activeSlot != null) (activeSlot.orderIndex + 1) else 1
+                            DigitalClapperboardDialog(
+                                projectTitle = project?.title.orEmpty(),
+                                sceneTitle = activeSlot?.title.orEmpty(),
+                                sceneIndex = sceneIdx,
+                                initialTake = clapperTakeNumber,
+                                onClapMarked = { noteTag, nextTake ->
+                                    clapperTakeNumber = nextTake
+                                    pendingVoiceNote = if (pendingVoiceNote.isBlank()) {
+                                        noteTag
+                                    } else {
+                                        "${pendingVoiceNote.replace(Regex("\\[场记板·[^\\]]+\\]"), "").trim()} $noteTag"
+                                    }
+                                    voiceStatusHint = "已打板标记 $noteTag"
+                                },
+                                onDismiss = { showClapperboard = false }
                             )
                         }
                         AnimatedVisibility(visible = showTimelapseBar) {
@@ -2962,964 +3180,3 @@ private fun capturePreviewJpegBase64(previewView: PreviewView): String? {
 }
 
 /** AI 配参建议卡状态：采样中 / 已就绪。 */
-private sealed interface AiAdviceUiState {
-    data object Preparing : AiAdviceUiState
-    data class Ready(val advice: AiCameraAdvice) : AiAdviceUiState
-}
-
-/**
- * 配参建议卡（覆盖在取景框上）：逐项 before → after + 数值化依据，一键应用 / 恢复自动 / 取消。
- * 应用前不改动任何参数；点按卡片外遮罩等同取消。
- */
-@Composable
-private fun AiCameraAdviceOverlay(
-    state: AiAdviceUiState,
-    sampleCount: Int,
-    onApply: (AiCameraAdvice) -> Unit,
-    onCancel: () -> Unit,
-    onResetAuto: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val amber = Color(0xFFFBBF24)
-    Box(
-        modifier = modifier
-            .background(Color.Black.copy(alpha = 0.42f))
-            .clickable(onClick = onCancel),
-        contentAlignment = Alignment.Center
-    ) {
-        StudioCard(
-            modifier = Modifier
-                .padding(horizontal = 12.dp, vertical = 8.dp)
-                .widthIn(max = 440.dp)
-                .fillMaxWidth()
-                .clickable(indication = null, interactionSource = remember { MutableInteractionSource() }) {},
-            cornerRadius = CueDimens.radiusLg,
-            containerColor = Color(0xF20F172A),
-            borderColor = Color.White.copy(alpha = 0.18f),
-            contentPadding = CueDimens.spaceMd
-        ) {
-            when (state) {
-                AiAdviceUiState.Preparing -> {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = amber
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("正在聚合近 1.5 秒画面证据…", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                            Text(
-                                text = "已采样 $sampleCount 帧 · 中位数 + 滞回判定，保证同一画面结果一致",
-                                fontSize = 10.sp,
-                                color = Color.White.copy(alpha = 0.7f),
-                                maxLines = 2
-                            )
-                        }
-                        TextButton(onClick = onCancel) { Text("取消", fontSize = 12.sp, color = Color.White.copy(alpha = 0.8f)) }
-                    }
-                }
-
-                is AiAdviceUiState.Ready -> {
-                    val advice = state.advice
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                tint = amber,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("配参建议", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                            Spacer(modifier = Modifier.weight(1f))
-                            AiAdviceZonePill(advice.lightingZone.label)
-                            Spacer(modifier = Modifier.width(4.dp))
-                            AiAdviceZonePill(advice.motionZone.label)
-                        }
-                        val windowSec = (advice.windowMs / 100f).toInt() / 10f
-                        Text(
-                            text = if (advice.sampleCount > 0) {
-                                "近 ${advice.sampleCount} 帧 / ${windowSec}s 画面证据 · 一致性 ${advice.consistency}% · 端侧规则推导，无需联网"
-                            } else {
-                                "暂未获取到画面分析帧，以下为模板基线建议 · 端侧规则推导，无需联网"
-                            },
-                            fontSize = 10.sp,
-                            color = Color.White.copy(alpha = 0.7f),
-                            maxLines = 2
-                        )
-                        Text(
-                            text = advice.evidenceSummary,
-                            fontSize = 10.sp,
-                            lineHeight = 14.sp,
-                            color = Color.White.copy(alpha = 0.78f),
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(1.dp)
-                                .background(Color.White.copy(alpha = 0.12f))
-                        )
-                        Column(
-                            modifier = Modifier
-                                .heightIn(max = 236.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            advice.items.forEach { item -> AiAdviceRow(item) }
-                        }
-                        if (advice.consistency in 1..49) {
-                            Text(
-                                text = "画面变化较大（一致性 ${advice.consistency}%），建议稳定后再配参；应用后若偏暗/偏亮可再次点按 AI 配参修正。",
-                                fontSize = 10.sp,
-                                color = amber,
-                                maxLines = 2
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Button(
-                                onClick = { onApply(advice) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 44.dp),
-                                shape = RoundedCornerShape(CueDimens.radiusMd),
-                                colors = ButtonDefaults.buttonColors(containerColor = amber, contentColor = Color(0xFF0F172A))
-                            ) {
-                                Text("一键应用", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            }
-                            OutlinedButton(
-                                onClick = onResetAuto,
-                                modifier = Modifier.heightIn(min = 44.dp),
-                                shape = RoundedCornerShape(CueDimens.radiusMd),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f))
-                            ) {
-                                Text("恢复自动", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                        TextButton(
-                            onClick = onCancel,
-                            modifier = Modifier.fillMaxWidth(),
-                            contentPadding = PaddingValues(vertical = 4.dp)
-                        ) {
-                            Text("取消，保持当前参数", fontSize = 11.sp, color = Color.White.copy(alpha = 0.75f))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun AiAdviceZonePill(label: String) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(7.dp))
-            .background(Color(0xFF1E293B))
-            .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(7.dp))
-            .padding(horizontal = 7.dp, vertical = 3.dp)
-    ) {
-        Text(label, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-    }
-}
-
-@Composable
-private fun AiAdviceRow(item: AiAdviceItem) {
-    val amber = Color(0xFFFBBF24)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(modifier = Modifier.width(54.dp)) {
-            Text(item.label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color.White.copy(alpha = 0.65f), maxLines = 1)
-            if (item.locked) {
-                Icon(
-                    imageVector = Icons.Outlined.Lock,
-                    contentDescription = "已锁定，不改动",
-                    tint = Color.White.copy(alpha = 0.55f),
-                    modifier = Modifier.size(11.dp)
-                )
-            }
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = item.before,
-                    fontSize = 11.sp,
-                    color = Color.White.copy(alpha = 0.6f),
-                    textDecoration = if (item.changed) TextDecoration.LineThrough else null,
-                    maxLines = 1
-                )
-                Text("  →  ", fontSize = 11.sp, color = Color.White.copy(alpha = 0.5f), maxLines = 1)
-                Text(
-                    text = item.after,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = when {
-                        item.locked -> Color.White.copy(alpha = 0.85f)
-                        item.changed -> amber
-                        else -> Color.White
-                    },
-                    maxLines = 1
-                )
-                if (item.locked) {
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("保留", fontSize = 9.sp, color = Color.White.copy(alpha = 0.55f), maxLines = 1)
-                }
-            }
-            Text(
-                text = item.rationale,
-                fontSize = 9.sp,
-                lineHeight = 12.sp,
-                color = Color.White.copy(alpha = 0.7f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun ProCinemaTopHudBar(
-    proSettings: ProCameraSettings,
-    liveMetrics: FrameMetrics,
-    isRecording: Boolean,
-    vuTick: Int,
-    storageMin: Int,
-    storageGb: Int,
-    onToggleProMode: (Boolean) -> Unit,
-    onCycleLutPreview: () -> Unit,
-    onRunAiCameraAdvice: () -> Unit
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // 随拍 / 电影专业 分段开关
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0xB8111318))
-                    .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
-                    .padding(2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (!proSettings.enabled) Color.White else Color.Transparent)
-                        .clickable { onToggleProMode(false) }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "随拍",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (!proSettings.enabled) Color(0xFF0F172A) else Color.White.copy(alpha = 0.8f),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (proSettings.enabled) Color(0xFFF59E0B) else Color.Transparent)
-                        .clickable { onToggleProMode(true) }
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = "电影专业",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (proSettings.enabled) Color(0xFF0F172A) else Color.White.copy(alpha = 0.8f),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-
-            // 编码格式 + 剩余存储胶囊（电影专业模式下突出显示，随拍下紧凑）
-            if (proSettings.enabled) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xB8111318))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        val colorProfile = if (proSettings.logFlatPreview) "LOG" else "REC.709"
-                        Text(
-                            text = "$colorProfile · ${proSettings.resolutionLabel} · ${proSettings.fps}fps",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xCC5B1B1B))
-                            .border(1.dp, Color(0xFFEF4444).copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Text(
-                            text = "${storageMin}m · ${storageGb}GB",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFFFCA5A5),
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            } else {
-                StudioPill(
-                    onClick = onRunAiCameraAdvice,
-                    containerColor = Color(0xCC0F172A),
-                    borderColor = Color(0xFF3B82F6).copy(alpha = 0.6f),
-                    horizontalPadding = 10.dp,
-                    verticalPadding = 4.dp,
-                    cornerRadius = 10.dp
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = CueLineIcons.AiTune,
-                            contentDescription = null,
-                            tint = Color(0xFF93C5FD),
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "AI 配参",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF93C5FD),
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-        }
-
-        if (proSettings.enabled) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // L / R 10 点式专业音频电平表
-                Column(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xB8111318))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    val baseLevel = if (isRecording) {
-                        5 + ((vuTick + (liveMetrics.exposureScore % 4)) % 4)
-                    } else {
-                        3 + ((vuTick / 3 + (liveMetrics.stabilityScore % 3)) % 3)
-                    }
-                    ProMeterLedRow(channel = "L", litCount = baseLevel.coerceIn(2, 9))
-                    ProMeterLedRow(channel = "R", litCount = (baseLevel - (vuTick % 2)).coerceIn(2, 9))
-                }
-
-                // 影调预览 + 实时 16 阶直方图 & 斑马纹/峰值状态胶囊
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (proSettings.showHistogram && liveMetrics.lumaHistogram.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xB8111318))
-                                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(8.dp))
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
-                        ) {
-                            Canvas(modifier = Modifier.width(56.dp).height(18.dp)) {
-                                val bins = liveMetrics.lumaHistogram
-                                val bw = size.width / bins.size.coerceAtLeast(1)
-                                bins.forEachIndexed { idx, v ->
-                                    val bh = (v * size.height).coerceAtLeast(1.5f)
-                                    val barColor = if (idx >= 14 && liveMetrics.overexposedRatio > 0.08f) {
-                                        Color(0xFFEF4444)
-                                    } else {
-                                        Color(0xFFE2E8F0)
-                                    }
-                                    drawRect(
-                                        color = barColor,
-                                        topLeft = Offset(idx * bw, size.height - bh),
-                                        size = androidx.compose.ui.geometry.Size((bw - 1f).coerceAtLeast(1f), bh)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (proSettings.showFocusPeaking) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xCC064E3B))
-                                .padding(horizontal = 7.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = "峰值 ${liveMetrics.sharpnessScore}%",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF34D399),
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                    StudioPill(
-                        onClick = onCycleLutPreview,
-                        containerColor = if (proSettings.previewLut != ColorLutPreset.ORIGINAL) {
-                            Color(0xE6FFFFFF)
-                        } else {
-                            Color(0xB8111318)
-                        },
-                        borderColor = Color.White.copy(alpha = 0.4f),
-                        horizontalPadding = 10.dp,
-                        verticalPadding = 4.dp,
-                        cornerRadius = 10.dp
-                    ) {
-                        Text(
-                            text = if (proSettings.previewLut == ColorLutPreset.ORIGINAL) {
-                                "影调预览 · 原片"
-                            } else {
-                                "LUT · ${proSettings.previewLut.displayName}"
-                            },
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (proSettings.previewLut != ColorLutPreset.ORIGINAL) Color(0xFF0F172A) else Color.White,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProMeterLedRow(
-    channel: String,
-    litCount: Int
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.5.dp)
-    ) {
-        Text(
-            text = channel,
-            fontSize = 8.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color.White.copy(alpha = 0.8f),
-            modifier = Modifier.width(10.dp)
-        )
-        for (i in 0 until 10) {
-            val active = i < litCount
-            val dotColor = when {
-                !active -> Color.White.copy(alpha = 0.16f)
-                i >= 8 -> Color(0xFFEF4444)
-                i >= 6 -> Color(0xFFF59E0B)
-                else -> Color(0xFF22C55E)
-            }
-            Box(
-                modifier = Modifier
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
-        }
-    }
-}
-
-@Composable
-private fun ProCinemaBottomConsole(
-    modifier: Modifier = Modifier,
-    proSettings: ProCameraSettings,
-    activeTab: String?,
-    minZoomRatio: Float,
-    maxZoomRatio: Float,
-    useFrontCamera: Boolean,
-    onSelectFocalZoom: (label: String, ratio: Float) -> Unit,
-    onSelectTab: (String) -> Unit,
-    onUpdateSettings: (ProCameraSettings) -> Unit,
-    onRunAiCameraAdvice: () -> Unit
-) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        // 二级调节条（ISO / 快门 / 色温 / EV / 手动对焦）
-        AnimatedVisibility(visible = activeTab != null) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xE6111318))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-            ) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    when (activeTab) {
-                        "ISO" -> {
-                            items(ProCameraController.isoPresets) { iso ->
-                                val selected = proSettings.isoManual == iso
-                                StudioPill(
-                                    onClick = { onUpdateSettings(proSettings.copy(isoManual = iso)) },
-                                    containerColor = if (selected) Color(0xFFF59E0B) else Color(0xFF1E293B),
-                                    horizontalPadding = 10.dp,
-                                    verticalPadding = 5.dp,
-                                    cornerRadius = 8.dp
-                                ) {
-                                    Text(
-                                        text = iso?.toString() ?: "AUTO",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (selected) Color(0xFF0F172A) else Color.White,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                        "SHUTTER" -> {
-                            items(ProCameraController.shutterPresets) { denom ->
-                                val selected = proSettings.shutterDenominator == denom
-                                StudioPill(
-                                    onClick = { onUpdateSettings(proSettings.copy(shutterDenominator = denom)) },
-                                    containerColor = if (selected) Color(0xFFF59E0B) else Color(0xFF1E293B),
-                                    horizontalPadding = 10.dp,
-                                    verticalPadding = 5.dp,
-                                    cornerRadius = 8.dp
-                                ) {
-                                    Text(
-                                        text = denom?.let { "1/$it" } ?: "AUTO",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (selected) Color(0xFF0F172A) else Color.White,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                        "WB" -> {
-                            items(ProCameraController.kelvinPresets) { k ->
-                                val selected = proSettings.wbKelvin == k
-                                StudioPill(
-                                    onClick = { onUpdateSettings(proSettings.copy(wbKelvin = k)) },
-                                    containerColor = if (selected) Color(0xFFF59E0B) else Color(0xFF1E293B),
-                                    horizontalPadding = 10.dp,
-                                    verticalPadding = 5.dp,
-                                    cornerRadius = 8.dp
-                                ) {
-                                    Text(
-                                        text = k?.let { "${it}K" } ?: "AWB",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (selected) Color(0xFF0F172A) else Color.White,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                        "EV" -> {
-                            items(ProCameraController.evPresets) { ev ->
-                                val selected = proSettings.evIndex == ev
-                                StudioPill(
-                                    onClick = { onUpdateSettings(proSettings.copy(evIndex = ev)) },
-                                    containerColor = if (selected) Color(0xFFF59E0B) else Color(0xFF1E293B),
-                                    horizontalPadding = 10.dp,
-                                    verticalPadding = 5.dp,
-                                    cornerRadius = 8.dp
-                                ) {
-                                    Text(
-                                        text = if (ev > 0) "+$ev" else "$ev",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (selected) Color(0xFF0F172A) else Color.White,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                        "FOCUS" -> {
-                            val focusOptions = listOf<Pair<String, Float?>>(
-                                "AF" to null,
-                                "∞远景" to 0.0f,
-                                "人像2m" to 0.5f,
-                                "特写0.5m" to 2.0f,
-                                "微距" to 6.5f
-                            )
-                            items(focusOptions) { (label, diopter) ->
-                                val selected = proSettings.focusDistance == diopter
-                                StudioPill(
-                                    onClick = { onUpdateSettings(proSettings.copy(focusDistance = diopter)) },
-                                    containerColor = if (selected) Color(0xFFF59E0B) else Color(0xFF1E293B),
-                                    horizontalPadding = 10.dp,
-                                    verticalPadding = 5.dp,
-                                    cornerRadius = 8.dp
-                                ) {
-                                    Text(
-                                        text = label,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (selected) Color(0xFF0F172A) else Color.White,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                        "FPS" -> {
-                            items(ProCameraController.fpsPresets) { fps ->
-                                val selected = proSettings.fps == fps
-                                StudioPill(
-                                    onClick = {
-                                        onUpdateSettings(
-                                            proSettings.copy(
-                                                fps = fps,
-                                                shutterDenominator = if (proSettings.shutterAngle180Lock) fps * 2 else proSettings.shutterDenominator
-                                            )
-                                        )
-                                    },
-                                    containerColor = if (selected) Color(0xFFF59E0B) else Color(0xFF1E293B),
-                                    horizontalPadding = 10.dp,
-                                    verticalPadding = 5.dp,
-                                    cornerRadius = 8.dp
-                                ) {
-                                    Text(
-                                        text = "${fps}fps",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (selected) Color(0xFF0F172A) else Color.White,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                        "RES" -> {
-                            items(ProCameraController.resolutionPresets) { res ->
-                                val selected = proSettings.resolutionLabel == res
-                                StudioPill(
-                                    onClick = { onUpdateSettings(proSettings.copy(resolutionLabel = res)) },
-                                    containerColor = if (selected) Color(0xFFF59E0B) else Color(0xFF1E293B),
-                                    horizontalPadding = 10.dp,
-                                    verticalPadding = 5.dp,
-                                    cornerRadius = 8.dp
-                                ) {
-                                    Text(
-                                        text = res,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (selected) Color(0xFF0F172A) else Color.White,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                        }
-                        "ASSIST" -> {
-                            item {
-                                StudioPill(
-                                    onClick = { onUpdateSettings(proSettings.copy(showHistogram = !proSettings.showHistogram)) },
-                                    containerColor = if (proSettings.showHistogram) Color(0xFFF59E0B) else Color(0xFF1E293B),
-                                    horizontalPadding = 9.dp,
-                                    verticalPadding = 5.dp,
-                                    cornerRadius = 8.dp
-                                ) { Text("直方图", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (proSettings.showHistogram) Color(0xFF0F172A) else Color.White, maxLines = 1, softWrap = false) }
-                            }
-                            item {
-                                StudioPill(
-                                    onClick = { onUpdateSettings(proSettings.copy(showZebra = !proSettings.showZebra)) },
-                                    containerColor = if (proSettings.showZebra) Color(0xFFF59E0B) else Color(0xFF1E293B),
-                                    horizontalPadding = 9.dp,
-                                    verticalPadding = 5.dp,
-                                    cornerRadius = 8.dp
-                                ) { Text("斑马纹", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (proSettings.showZebra) Color(0xFF0F172A) else Color.White, maxLines = 1, softWrap = false) }
-                            }
-                            item {
-                                StudioPill(
-                                    onClick = { onUpdateSettings(proSettings.copy(showFocusPeaking = !proSettings.showFocusPeaking)) },
-                                    containerColor = if (proSettings.showFocusPeaking) Color(0xFFF59E0B) else Color(0xFF1E293B),
-                                    horizontalPadding = 9.dp,
-                                    verticalPadding = 5.dp,
-                                    cornerRadius = 8.dp
-                                ) { Text("峰值对焦", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (proSettings.showFocusPeaking) Color(0xFF0F172A) else Color.White, maxLines = 1, softWrap = false) }
-                            }
-                            item {
-                                StudioPill(
-                                    onClick = { onUpdateSettings(proSettings.copy(logFlatPreview = !proSettings.logFlatPreview)) },
-                                    containerColor = if (proSettings.logFlatPreview) Color(0xFFF59E0B) else Color(0xFF1E293B),
-                                    horizontalPadding = 9.dp,
-                                    verticalPadding = 5.dp,
-                                    cornerRadius = 8.dp
-                                ) { Text("LOG 灰片", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (proSettings.logFlatPreview) Color(0xFF0F172A) else Color.White, maxLines = 1, softWrap = false) }
-                            }
-                            items(CinemaFrameGuide.entries) { guide ->
-                                val sel = proSettings.frameGuide == guide
-                                StudioPill(
-                                    onClick = { onUpdateSettings(proSettings.copy(frameGuide = guide)) },
-                                    containerColor = if (sel) Color(0xFF10B981) else Color(0xFF1E293B),
-                                    horizontalPadding = 9.dp,
-                                    verticalPadding = 5.dp,
-                                    cornerRadius = 8.dp
-                                ) { Text("框:${guide.displayName}", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (sel) Color(0xFF0F172A) else Color.White, maxLines = 1, softWrap = false) }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 等效焦段切换胶囊：13mm / 24mm / 48mm / 120mm
-        if (!useFrontCamera) {
-            val focals = listOf(
-                "13mm" to 0.6f,
-                "24mm" to 1.0f,
-                "48mm" to 2.0f,
-                "120mm" to 4.0f
-            ).filter { it.second >= minZoomRatio - 0.1f && it.second <= maxZoomRatio + 0.15f }
-                .ifEmpty { listOf("24mm" to 1.0f) }
-
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xB8111318))
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                focals.forEach { (label, ratio) ->
-                    val active = proSettings.focalMmLabel == label
-                    StudioPill(
-                        onClick = { onSelectFocalZoom(label, ratio) },
-                        containerColor = if (active) Color(0xFF10B981).copy(alpha = 0.25f) else Color.Transparent,
-                        borderColor = if (active) Color(0xFF10B981) else null,
-                        horizontalPadding = 10.dp,
-                        verticalPadding = 4.dp,
-                        cornerRadius = 9.dp
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (active) Color(0xFF34D399) else Color.White,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-        }
-
-        // 底部 Pro 主参数条（FPS / 分辨率 / 180°快门角 / 对焦 / 白平衡 / 感光 / 快门 / 曝光 / AE-L / AWB-L / 防抖 / 补光 / 监看 + ✨ AI配参）
-        LazyRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(Color(0xCC0F172A))
-                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            item {
-                ProParamChip(
-                    title = "帧率",
-                    value = "${proSettings.fps}",
-                    selected = activeTab == "FPS" || proSettings.fps != 30,
-                    onClick = { onSelectTab("FPS") }
-                )
-            }
-            item {
-                ProParamChip(
-                    title = "分辨率",
-                    value = proSettings.resolutionLabel,
-                    selected = activeTab == "RES" || proSettings.resolutionLabel == "4K",
-                    onClick = { onSelectTab("RES") }
-                )
-            }
-            item {
-                ProParamChip(
-                    title = "快门角",
-                    value = if (proSettings.shutterAngle180Lock) "180°锁" else "自由",
-                    selected = proSettings.shutterAngle180Lock,
-                    onClick = {
-                        val nextLock = !proSettings.shutterAngle180Lock
-                        onUpdateSettings(
-                            proSettings.copy(
-                                shutterAngle180Lock = nextLock,
-                                shutterDenominator = if (nextLock) proSettings.fps * 2 else proSettings.shutterDenominator
-                            )
-                        )
-                    }
-                )
-            }
-            item {
-                ProParamChip(
-                    title = "对焦",
-                    value = if (proSettings.focusDistance == null) "AF" else "MF",
-                    selected = activeTab == "FOCUS" || proSettings.focusDistance != null,
-                    onClick = { onSelectTab("FOCUS") }
-                )
-            }
-            item {
-                ProParamChip(
-                    title = "白平衡",
-                    value = proSettings.wbKelvin?.let { "${it}K" } ?: "AWB",
-                    selected = activeTab == "WB" || proSettings.wbKelvin != null,
-                    onClick = { onSelectTab("WB") }
-                )
-            }
-            item {
-                ProParamChip(
-                    title = "感光",
-                    value = proSettings.isoManual?.toString() ?: "AUTO",
-                    selected = activeTab == "ISO" || proSettings.isoManual != null,
-                    onClick = { onSelectTab("ISO") }
-                )
-            }
-            item {
-                val effShutter = if (proSettings.shutterAngle180Lock) proSettings.fps * 2 else proSettings.shutterDenominator
-                ProParamChip(
-                    title = "快门",
-                    value = effShutter?.let { "1/$it" } ?: "AUTO",
-                    selected = activeTab == "SHUTTER" || effShutter != null,
-                    onClick = { onSelectTab("SHUTTER") }
-                )
-            }
-            item {
-                ProParamChip(
-                    title = "曝光",
-                    value = if (proSettings.evIndex > 0) "+${proSettings.evIndex}" else "${proSettings.evIndex} EV",
-                    selected = activeTab == "EV" || proSettings.evIndex != 0,
-                    onClick = { onSelectTab("EV") }
-                )
-            }
-            item {
-                ProParamChip(
-                    title = "AE锁",
-                    value = if (proSettings.aeLocked) "AE-L" else "开",
-                    selected = proSettings.aeLocked,
-                    onClick = { onUpdateSettings(proSettings.copy(aeLocked = !proSettings.aeLocked)) }
-                )
-            }
-            item {
-                ProParamChip(
-                    title = "色温锁",
-                    value = if (proSettings.awbLocked) "WB-L" else "开",
-                    selected = proSettings.awbLocked,
-                    onClick = { onUpdateSettings(proSettings.copy(awbLocked = !proSettings.awbLocked)) }
-                )
-            }
-            item {
-                ProParamChip(
-                    title = "防抖",
-                    value = if (proSettings.stabilizationEnabled) "OIS" else "关",
-                    selected = proSettings.stabilizationEnabled,
-                    onClick = { onUpdateSettings(proSettings.copy(stabilizationEnabled = !proSettings.stabilizationEnabled)) }
-                )
-            }
-            if (!useFrontCamera) {
-                item {
-                    ProParamChip(
-                        title = "补光灯",
-                        value = if (proSettings.torchEnabled) "常亮" else "关",
-                        selected = proSettings.torchEnabled,
-                        onClick = { onUpdateSettings(proSettings.copy(torchEnabled = !proSettings.torchEnabled)) }
-                    )
-                }
-            }
-            item {
-                ProParamChip(
-                    title = "监看辅助",
-                    value = if (proSettings.frameGuide != CinemaFrameGuide.OFF) proSettings.frameGuide.displayName.take(4) else "工具",
-                    selected = activeTab == "ASSIST" || proSettings.showZebra || proSettings.showFocusPeaking || proSettings.logFlatPreview || proSettings.frameGuide != CinemaFrameGuide.OFF,
-                    onClick = { onSelectTab("ASSIST") }
-                )
-            }
-            item {
-                StudioPill(
-                    onClick = onRunAiCameraAdvice,
-                    containerColor = CueColors.AccentBlue,
-                    horizontalPadding = 10.dp,
-                    verticalPadding = 6.dp,
-                    cornerRadius = 10.dp
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = CueLineIcons.AiTune,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "AI 配参",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProParamChip(
-    title: String,
-    value: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(9.dp))
-            .background(if (selected) Color(0xFF1E293B) else Color.Transparent)
-            .border(
-                1.dp,
-                if (selected) Color(0xFFF59E0B) else Color.White.copy(alpha = 0.14f),
-                RoundedCornerShape(9.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 9.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = title,
-            fontSize = 9.sp,
-            color = Color.White.copy(alpha = 0.65f),
-            maxLines = 1,
-            softWrap = false
-        )
-        Text(
-            text = value,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (selected) Color(0xFFFBBF24) else Color.White,
-            maxLines = 1,
-            softWrap = false
-        )
-    }
-}
-

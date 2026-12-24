@@ -69,8 +69,8 @@ class UiCopyRegressionTest {
     fun `batch export chips derive from snapshot list contents instead of stale remember key`() {
         // 回归：selectedAspects 是 SnapshotStateList，remember(selectedAspects) 只看实例引用，
         // 导致勾选 ✓ 与「导出所选画幅（N 个）」计数不随勾选变化（状态不同步）。
-        val src = source("ui/screens/EditStudioScreen.kt")
-        val section = src.substringAfter("private fun BatchExportSection(")
+        val src = source("ui/screens/EditStudioExportAndStyle.kt")
+        val section = src.substringAfter("internal fun BatchExportSection(")
         assertTrue(section.contains("val selectedSet = selectedAspects.toSet()"))
         assertTrue(section.contains("val normalizedCount = BatchExportLogic.normalizeSelection(selectedAspects).size"))
         assertFalse(section.contains("val selectedSet = remember("))

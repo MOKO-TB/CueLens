@@ -37,7 +37,10 @@ import com.cuelens.app.privacy.CloudDataSummary
 import com.cuelens.app.privacy.CloudFlowStatus
 import com.cuelens.app.privacy.PrivacyDataFlowBuilder
 import com.cuelens.app.privacy.SensitiveCapabilityProbe
+import com.cuelens.app.storage.RecycledClipItem
+import com.cuelens.app.storage.StorageHealthReport
 import com.cuelens.app.ui.components.CueAlertDialog
+import com.cuelens.app.ui.components.StorageHealthAndTrashSection
 import com.cuelens.app.ui.components.CueDialogTitle
 import com.cuelens.app.ui.components.CuePrimaryButton
 import com.cuelens.app.ui.components.CueSecondaryButton
@@ -74,7 +77,15 @@ fun PrivacyDataManagerDialog(
     onClear: (LocalDataClearAction) -> Unit,
     onWipeAll: () -> Unit,
     onDismissMessage: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    storageHealthReport: StorageHealthReport? = null,
+    recycledItems: List<RecycledClipItem> = emptyList(),
+    isCleaningStorage: Boolean = false,
+    onRescanHealth: () -> Unit = {},
+    onCleanOrphans: () -> Unit = {},
+    onRestoreClip: (RecycledClipItem) -> Unit = {},
+    onDeleteRecycledPermanently: (RecycledClipItem) -> Unit = {},
+    onEmptyTrash: () -> Unit = {}
 ) {
     var categories by remember { mutableStateOf<List<LocalDataCategory>>(emptyList()) }
     var scanning by remember { mutableStateOf(true) }
@@ -294,6 +305,19 @@ fun PrivacyDataManagerDialog(
                         )
                     }
                 }
+
+                // 2.5) 存储体检（孤儿清理）与 30 天安全回收站
+                CueSectionHeader(title = "存储体检与安全回收站")
+                StorageHealthAndTrashSection(
+                    report = storageHealthReport,
+                    recycledItems = recycledItems,
+                    isBusy = isCleaningStorage,
+                    onRescanHealth = onRescanHealth,
+                    onCleanOrphans = onCleanOrphans,
+                    onRestoreClip = onRestoreClip,
+                    onDeleteRecycledPermanently = onDeleteRecycledPermanently,
+                    onEmptyTrash = onEmptyTrash
+                )
 
                 // 3) 本机数据类别
                 val totalBytes = remember(categories) { categories.sumOf { it.sizeBytes } }

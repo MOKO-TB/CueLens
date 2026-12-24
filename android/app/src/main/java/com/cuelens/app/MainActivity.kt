@@ -314,6 +314,13 @@ private fun CueLensRoot(
     val privacyDataMessage by vm.privacyDataMessage.collectAsState()
     val privacyDataRevision by vm.privacyDataRevision.collectAsState()
     val isWipingData by vm.isWipingData.collectAsState()
+    val storageHealthReport by vm.storageHealthReport.collectAsState()
+    val recycledClips by vm.recycledClips.collectAsState()
+    val isCleaningStorage by vm.isCleaningStorage.collectAsState()
+
+    LaunchedEffect(privacyDataRevision) {
+        vm.refreshStorageHealthAndTrash()
+    }
     val multicamState by vm.multicamState.collectAsState()
     val isAligningMulticam by vm.isAligningMulticam.collectAsState()
     val multicamProgress by vm.multicamProgress.collectAsState()
@@ -507,7 +514,15 @@ private fun CueLensRoot(
                         onExportProjectBundle = { vm.exportActiveProjectBundle() },
                         onImportProjectBundle = { uri -> vm.importProjectBundle(uri) },
                         onDismissBundleMessage = { vm.dismissBundleMessage() },
-                        shootingStats = shootingStats
+                        shootingStats = shootingStats,
+                        reclaimableBytes = storageHealthReport?.totalReclaimableBytes ?: 0L,
+                        orphanCount = storageHealthReport?.orphans?.size ?: 0,
+                        trashCount = recycledClips.size,
+                        onOpenStorageManager = {
+                            vm.refreshStorageHealthAndTrash()
+                            showPrivacyDataManager = true
+                        },
+                        onImportSharedShotList = { plan -> vm.importSharedShotList(plan) }
                     )
 
                     CueTab.CAMERA -> CameraCueScreen(
@@ -899,7 +914,15 @@ private fun CueLensRoot(
             },
             onWipeAll = { vm.wipeAllLocalData() },
             onDismissMessage = { vm.dismissPrivacyDataMessage() },
-            onDismiss = { showPrivacyDataManager = false }
+            onDismiss = { showPrivacyDataManager = false },
+            storageHealthReport = storageHealthReport,
+            recycledItems = recycledClips,
+            isCleaningStorage = isCleaningStorage,
+            onRescanHealth = { vm.refreshStorageHealthAndTrash() },
+            onCleanOrphans = { vm.cleanOrphanFiles() },
+            onRestoreClip = { item -> vm.restoreRecycledClip(item) },
+            onDeleteRecycledPermanently = { item -> vm.deleteRecycledClipPermanently(item) },
+            onEmptyTrash = { vm.emptyRecycleBin() }
         )
     }
 

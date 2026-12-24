@@ -25,6 +25,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -32,7 +34,10 @@ import androidx.compose.ui.unit.sp
 import com.cuelens.app.camera.CheckSeverity
 import com.cuelens.app.camera.ExposureMonitorEngine
 import com.cuelens.app.camera.FalseColorZone
+import com.cuelens.app.camera.LightPhase
+import com.cuelens.app.camera.LightRadarReport
 import com.cuelens.app.camera.PreRollCheckReport
+import com.cuelens.app.camera.SocialSafeZone
 import com.cuelens.app.timelapse.CaptureTimelapseMode
 import com.cuelens.app.timelapse.TimelapseSessionState
 import com.cuelens.app.ui.theme.CueColors
@@ -47,7 +52,7 @@ fun MiniLumaHistogramHud(
     onToggleFalseColor: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val stats = ExposureMonitorEngine.analyzeHistogram(bins)
+    val stats = androidx.compose.runtime.remember(bins) { ExposureMonitorEngine.analyzeHistogram(bins) }
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
@@ -124,6 +129,91 @@ fun FalseColorLegendBar(modifier: Modifier = Modifier) {
                 Text(short, fontSize = 9.sp, color = Color.White)
             }
         }
+    }
+}
+
+/**
+ * 社媒 9:16 竖屏 UI 遮挡安全区叠加层（极简半透明虚线框，不拦截点击事件）。
+ */
+@Composable
+fun SocialSafeZoneOverlay(
+    zone: SocialSafeZone,
+    modifier: Modifier = Modifier
+) {
+    if (zone == SocialSafeZone.OFF) return
+    val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val maskColor = Color(0x400F172A)
+        val lineColor = Color(0xCCFFFFFF)
+
+        // 顶部状态栏区
+        val topH = h * zone.topReservedFrac
+        drawRect(color = maskColor, topLeft = Offset.Zero, size = Size(w, topH))
+        drawLine(lineColor, Offset(0f, topH), Offset(w, topH), strokeWidth = 1.6f, pathEffect = dash)
+
+        // 底部文案与导航区
+        val botH = h * zone.bottomReservedFrac
+        val botY = h - botH
+        drawRect(color = maskColor, topLeft = Offset(0f, botY), size = Size(w, botH))
+        drawLine(lineColor, Offset(0f, botY), Offset(w, botY), strokeWidth = 1.6f, pathEffect = dash)
+
+        // 右侧点赞 / 评论 / 收藏图标栏
+        val railW = w * zone.rightRailWidthFrac
+        val railX = w - railW
+        val railTop = h * zone.rightRailTopFrac
+        val railBot = h * zone.rightRailBottomFrac
+        drawRect(color = maskColor, topLeft = Offset(railX, railTop), size = Size(railW, railBot - railTop))
+        drawRect(
+            color = lineColor,
+            topLeft = Offset(railX, railTop),
+            size = Size(railW, railBot - railTop),
+            style = Stroke(width = 1.6f, pathEffect = dash)
+        )
+    }
+}
+
+/**
+ * 光影黄金时段与现场站位建议微条（时间窗口 + 实时亮度直方图启发式，非 GPS / 非 AI）。
+ */
+@Composable
+fun LightRadarStrip(
+    report: LightRadarReport,
+    modifier: Modifier = Modifier
+) {
+    val accent = when {
+        report.backlitRisk -> Color(0xFFFB7185)
+        report.phase == LightPhase.GOLDEN_HOUR -> Color(0xFFFBBF24)
+        report.phase == LightPhase.BLUE_HOUR -> Color(0xFF60A5FA)
+        else -> Color(0xFF34D399)
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(9.dp))
+            .background(Color(0xB80F172A))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(accent))
+        Text(
+            text = report.phase.label,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold,
+            color = accent,
+            maxLines = 1,
+            softWrap = false
+        )
+        Text(
+            text = report.standingAdvice,
+            fontSize = 9.sp,
+            color = Color(0xFFE2E8F0),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 

@@ -81,7 +81,11 @@ import com.cuelens.app.ui.components.CueTag
 import com.cuelens.app.ui.components.CueTextField
 import com.cuelens.app.ui.components.CueTonalButton
 import com.cuelens.app.ui.components.GapReportSummaryCard
+import com.cuelens.app.shotlist.SharedShotListPlan
 import com.cuelens.app.ui.components.ShootingStatsCard
+import com.cuelens.app.ui.components.ShotListShareDialog
+import com.cuelens.app.ui.components.ShotListShareEntryCard
+import com.cuelens.app.ui.components.StorageHealthEntryCard
 import com.cuelens.app.ui.components.StudioCard
 import com.cuelens.app.stats.ShootingStatsEngine
 import com.cuelens.app.stats.ShootingStatsReport
@@ -129,8 +133,14 @@ fun ProjectsScreen(
     onExportProjectBundle: () -> Unit = {},
     onImportProjectBundle: (Uri) -> Unit = {},
     onDismissBundleMessage: () -> Unit = {},
-    shootingStats: ShootingStatsReport = ShootingStatsEngine.compute(emptyList(), emptyList())
+    shootingStats: ShootingStatsReport = ShootingStatsEngine.compute(emptyList(), emptyList()),
+    reclaimableBytes: Long = 0L,
+    orphanCount: Int = 0,
+    trashCount: Int = 0,
+    onOpenStorageManager: () -> Unit = {},
+    onImportSharedShotList: (SharedShotListPlan) -> Unit = {}
 ) {
+    var showShotListShareDialog by remember { mutableStateOf(false) }
     val importBundleLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -214,6 +224,17 @@ fun ProjectsScreen(
                         onDismissMessage = onDismissBundleMessage
                     )
                     ShootingStatsCard(report = shootingStats)
+                    StorageHealthEntryCard(
+                        reclaimableBytes = reclaimableBytes,
+                        orphanCount = orphanCount,
+                        trashCount = trashCount,
+                        onOpen = onOpenStorageManager
+                    )
+                    ShotListShareEntryCard(
+                        hasActiveProject = heroProject != null,
+                        slotCount = activeSlots.size,
+                        onOpen = { showShotListShareDialog = true }
+                    )
 
                     CueSectionHeader(title = "选择主题 · 立即开拍")
 
@@ -329,13 +350,28 @@ fun ProjectsScreen(
             }
 
             item { ShootingStatsCard(report = shootingStats) }
+            item {
+                StorageHealthEntryCard(
+                    reclaimableBytes = reclaimableBytes,
+                    orphanCount = orphanCount,
+                    trashCount = trashCount,
+                    onOpen = onOpenStorageManager
+                )
+            }
+            item {
+                ShotListShareEntryCard(
+                    hasActiveProject = heroProject != null,
+                    slotCount = activeSlots.size,
+                    onOpen = { showShotListShareDialog = true }
+                )
+            }
 
             item {
                 Column {
                     CueSectionHeader(title = "选择主题 · 立即开拍")
                     Spacer(modifier = Modifier.height(10.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(SceneTemplate.entries) { tpl ->
+                        items(SceneTemplate.entries, key = { it.name }) { tpl ->
                             SceneTemplateCard(
                                 tpl = tpl,
                                 modifier = Modifier.width(182.dp),
@@ -380,6 +416,15 @@ fun ProjectsScreen(
                 pendingTemplate = null
             },
             onDismiss = { pendingTemplate = null }
+        )
+    }
+
+    if (showShotListShareDialog) {
+        ShotListShareDialog(
+            activeProject = heroProject,
+            activeSlots = activeSlots,
+            onImportPlan = onImportSharedShotList,
+            onDismiss = { showShotListShareDialog = false }
         )
     }
 }
@@ -1012,4 +1057,8 @@ private fun ProjectArchiveCard(
     }
 }
 
-private fun todayShort(): String = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date())
+private val shortDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+}
+
+private fun todayShort(): String = shortDateFormatter.get()!!.format(Date())

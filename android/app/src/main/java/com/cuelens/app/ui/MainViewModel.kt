@@ -15,7 +15,9 @@ import com.cuelens.app.audio.AmbienceBedSynth
 import com.cuelens.app.audio.AmbienceBedType
 import com.cuelens.app.audio.AudioBeatDetector
 import com.cuelens.app.audio.AudioSpeechAnalyzer
+import com.cuelens.app.autotag.VoiceAutoTagEngine
 import com.cuelens.app.besttake.BestTakeEngine
+import com.cuelens.app.shotlist.SharedShotListPlan
 import com.cuelens.app.besttake.BestTakeReport
 import com.cuelens.app.branding.ExportBrandingConfig
 import com.cuelens.app.bundle.ProjectBundleManager
@@ -81,6 +83,10 @@ import com.cuelens.app.data.LocalDataCategory
 import com.cuelens.app.data.LocalDataInventory
 import com.cuelens.app.data.LocalDataWipeResult
 import com.cuelens.app.data.LocalDataWiper
+import com.cuelens.app.storage.RecycleBinManager
+import com.cuelens.app.storage.RecycledClipItem
+import com.cuelens.app.storage.StorageHealthEngine
+import com.cuelens.app.storage.StorageHealthReport
 import com.cuelens.app.data.MotionOverlayEntity
 import com.cuelens.app.data.ProjectEntity
 import com.cuelens.app.data.SfxEventEntity
@@ -3201,6 +3207,108 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isWipingData = MutableStateFlow(false)
     val isWipingData: StateFlow<Boolean> = _isWipingData.asStateFlow()
 
+    private val _storageHealthReport = MutableStateFlow<StorageHealthReport?>(null)
+    val storageHealthReport: StateFlow<StorageHealthReport?> = _storageHealthReport.asStateFlow()
+
+    private val _recycledClips = MutableStateFlow<List<RecycledClipItem>>(emptyList())
+    val recycledClips: StateFlow<List<RecycledClipItem>> = _recycledClips.asStateFlow()
+
+    private val _isCleaningStorage = MutableStateFlow(false)
+    val isCleaningStorage: StateFlow<Boolean> = _isCleaningStorage.asStateFlow()
+
+    fun refreshStorageHealthAndTrash() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val trash = RecycleBinManager.loadItems(app)
+            _recycledClips.value = trash
+
+            val allProjectsList = repository.getAllProjectsOnce()
+            val allClipsList = repository.getAllClipsOnce()
+            val refs = buildSet<String> {
+                allClipsList.forEach { clip ->
+                    if (clip.thumbnailPath.isNotBlank()) add(clip.thumbnailPath)
+                    if (clip.voiceoverPath.isNotBlank()) add(clip.voiceoverPath)
+                    if (clip.filePath.isNotBlank()) add(clip.filePath)
+                }
+                allProjectsList.forEach { proj ->
+                    if (proj.customBgmPath.isNotBlank()) add(proj.customBgmPath)
+                    val ambPath = activeAmbiencePath(proj.id)
+                    if (ambPath.isNotBlank()) add(ambPath)
+                }
+            }
+            val report = StorageHealthEngine.scanOrphans(
+                filesDir = app.filesDir,
+                cacheDir = app.cacheDir,
+                referencedPaths = refs,
+                activeAmbiencePath = _activeProjectId.value?.let { activeAmbiencePath(it) }.orEmpty(),
+                keepTimelapseFrames = false
+            )
+            _storageHealthReport.value = report
+        }
+    }
+
+    fun cleanOrphanFiles() {
+        val current = _storageHealthReport.value ?: return
+        if (current.orphans.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _isCleaningStorage.value = true
+            try {
+                val app = getApplication<Application>()
+                val res = StorageHealthEngine.cleanOrphans(app.filesDir, app.cacheDir, current.orphans)
+                _privacyDataMessage.value =
+                    "已安全清理 ${res.deletedCount} 个孤儿文件，释放约 ${PrivacyDataFlowBuilder.formatBytes(res.freedBytes)}。"
+                _privacyDataRevision.value += 1
+                refreshStorageHealthAndTrash()
+            } finally {
+                _isCleaningStorage.value = false
+            }
+        }
+    }
+
+    fun restoreRecycledClip(item: RecycledClipItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val projectExists = repository.getProject(item.originalProjectId) != null
+            val targetProjectId = when {
+                projectExists -> item.originalProjectId
+                _activeProjectId.value != null -> _activeProjectId.value!!
+                else -> repository.getAllProjectsOnce().firstOrNull()?.id
+            }
+            if (targetProjectId == null) {
+                _privacyDataMessage.value = "请先创建一个项目后再恢复该片段。"
+                return@launch
+            }
+            val restored = RecycleBinManager.restoreClipEntity(app, item, targetProjectId)
+            if (restored != null) {
+                val newId = repository.insertClipDirect(restored)
+                _selectedPreviewClipId.value = newId
+                _privacyDataMessage.value = "已恢复片段「${item.displayLabel}」。"
+                _privacyDataRevision.value += 1
+                refreshStorageHealthAndTrash()
+            } else {
+                _privacyDataMessage.value = "恢复失败：回收站快照已损坏。"
+            }
+        }
+    }
+
+    fun deleteRecycledClipPermanently(item: RecycledClipItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            RecycleBinManager.permanentlyDelete(getApplication(), item.id)
+            _privacyDataMessage.value = "已彻底销毁「${item.displayLabel}」。"
+            _privacyDataRevision.value += 1
+            refreshStorageHealthAndTrash()
+        }
+    }
+
+    fun emptyRecycleBin() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val count = RecycleBinManager.emptyTrash(getApplication())
+            _privacyDataMessage.value = "已清空回收站，彻底移除 $count 条记录。"
+            _privacyDataRevision.value += 1
+            refreshStorageHealthAndTrash()
+        }
+    }
+
     suspend fun scanLocalData(): List<LocalDataCategory> =
         LocalDataInventory.scan(getApplication(), hasApiKey = _vlmConfig.value.hasValidKey)
 
@@ -3608,6 +3716,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _lockedSlotId.value = null
                 _currentTab.value = CueTab.PROJECTS
                 _exportStatus.value = ExportStatus.Idle
+                _storageHealthReport.value = null
+                _recycledClips.value = emptyList()
                 LocalDataWiper.refreshWidgetAfterWipe(getApplication())
                 _privacyDataMessage.value =
                     "已清除全部本地数据：${result.prefsCleared.size} 组偏好设置、${result.filesDeleted} 项文件/目录，释放约 " +
@@ -4240,7 +4350,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun attachVoiceNoteToClip(clipId: Long, voiceNote: String) {
         viewModelScope.launch {
-            repository.updateClipVoiceNote(clipId, voiceNote)
+            val parsed = VoiceAutoTagEngine.parse(voiceNote)
+            repository.updateClipVoiceNote(clipId, parsed.formattedNote)
+            if (parsed.lockSuggested) {
+                repository.updateClipUserLocked(clipId, true)
+                _planSummaryNote.value = "已自动打标（${parsed.summaryLabel}）并锁定保留"
+            } else if (parsed.excludeSuggested) {
+                repository.updateClipInclude(clipId, false)
+                _planSummaryNote.value = "已自动打标（${parsed.summaryLabel}）并暂移出入剪"
+            } else if (parsed.summaryLabel.isNotBlank()) {
+                _planSummaryNote.value = "已自动打标：${parsed.summaryLabel}"
+            }
         }
     }
 
@@ -4380,6 +4500,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun importSharedShotList(plan: SharedShotListPlan) {
+        viewModelScope.launch {
+            val tpl = SceneTemplate.entries.firstOrNull { it.name == plan.templateName } ?: SceneTemplate.CUSTOM
+            val projectId = repository.createProject(
+                title = plan.title,
+                template = tpl,
+                customIntent = plan.userIntent
+            )
+            val specs = plan.slots.map { s ->
+                Triple(s.title, ShotType.fromNameSafe(s.shotType), s.guidance)
+            }
+            repository.replaceProjectSlots(projectId, specs)
+            _activeProjectId.value = projectId
+            _currentTab.value = CueTab.CAMERA
+            _planSummaryNote.value = "已导入同伴拍单「${plan.title}」（${specs.size} 镜），可直接开拍"
+        }
+    }
+
     fun exportOtioProject(includeChapters: Boolean = true) {
         val project = activeProject.value ?: return
         val clips = activeClips.value
@@ -4497,10 +4635,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteClip(clipId: Long) {
         viewModelScope.launch {
+            val target = repository.getClip(clipId)
+            if (target != null) {
+                val allClipsNow = repository.getAllClipsOnce()
+                val shared = allClipsNow.any { it.id != target.id && it.filePath == target.filePath && target.filePath.isNotBlank() }
+                val projectTitle = repository.getProject(target.projectId)?.title.orEmpty()
+                withContext(Dispatchers.IO) {
+                    RecycleBinManager.moveClipToTrash(
+                        context = getApplication(),
+                        clip = target,
+                        projectTitle = projectTitle,
+                        sharedByOtherClip = shared
+                    )
+                }
+                _planSummaryNote.value = "已移入安全回收站（30 天内可在「存储体检与回收站」恢复）"
+                _privacyDataRevision.value += 1
+            }
             repository.deleteClip(clipId)
             if (_selectedPreviewClipId.value == clipId) {
                 _selectedPreviewClipId.value = null
             }
+            refreshStorageHealthAndTrash()
         }
     }
 
