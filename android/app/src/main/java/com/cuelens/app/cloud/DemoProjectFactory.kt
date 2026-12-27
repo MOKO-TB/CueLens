@@ -19,20 +19,40 @@ import java.time.ZoneId
 
 /**
  * 完全程序生成的匿名演示项目：无校名、人名、本机路径或版权素材。
- * 5 段 640×360 / 12fps / 4 秒 MP4 首次写入应用私有目录，供离线编排、核对与 Media3 导出。
+ *
+ * R18（开发版 v0.23.0 / 32，非比赛冻结版 v0.21.1）主线：
+ * - 5 段 640×360 / 12fps / 4 秒无声 MP4 首次写入应用私有目录，供离线编排、核对与 Media3 导出；
+ * - 6 个分镜槽位中「桌边插座特写」故意缺失，形成 1 个可恢复缺口；
+ * - 口述原句「窗边很适合自习，但我坐的这桌没看到插座」保留限定范围（只说我坐的这桌，不推断全店）；
+ * - 第 3 段「窗边自习桌中景」带候选标签，供「只换画面，保留原声」试用；拒绝相机权限时也能完成替换。
  */
 object DemoProjectFactory {
-    const val DEMO_TITLE = "演示数据 · 街角咖啡小店"
+    const val DEMO_TITLE = "演示数据 · 窗边自习桌"
     const val TIME_CAPSULE_DEMO_TITLE = "演示数据 · 时间胶囊历史素材"
     const val DEMO_MARKER = "[演示数据]"
     const val DEMO_ENGINE_TAG = "程序生成演示素材"
     const val CLIP_DURATION_MS = 4_000L
 
+    /** 当前演示版本标注：开发版，不得与比赛冻结版 v0.21.1 / 29 混用。 */
+    const val DEMO_VERSION_LABEL = "演示版本 v0.23.0 / 32（开发版，非比赛冻结版 v0.21.1）"
+    const val DEMO_SOURCE_NOTE = "素材来源：应用内 Canvas + MediaCodec 程序生成，无声；无外部版权画面与真实个人素材"
+
+    /** 主线原句（与 P09 分镜同一句；仅作演示文本，不是真实用户原声）。 */
+    const val MAIN_QUOTE = "窗边很适合自习，但我坐的这桌没看到插座"
+    const val MAIN_QUOTE_SCOPE_NOTE = "限定范围：只说我坐的这桌，不推断整家店"
+    const val GAP_SLOT_TITLE = "演示 · 桌边插座特写"
+    const val GAP_SLOT_GUIDANCE = "回应口述「没看到插座」：只拍我坐的这桌桌边是否有插座；没看到就保留限定说法，不推断全店"
+    const val CANDIDATE_CLIP_TAG = "演示换画面候选"
+    const val CANDIDATE_CLIP_LABEL = "演示 · 窗边自习桌中景"
+    const val SCOPED_FACT_VALUE = "仅我坐的这桌没看到插座（不推断全店）"
+
     data class DemoSeed(
         val project: ProjectEntity,
         val slots: List<ShotSlotEntity>,
         val clips: List<ClipEntity>,
-        val facts: List<FactCheckDraft>
+        val facts: List<FactCheckDraft>,
+        /** 每段素材对应的槽位下标；R18 起第 5 段口述对应第 6 个槽位，中间第 5 个槽位（插座特写）故意留空。 */
+        val clipSlotIndices: List<Int> = clips.indices.toList()
     )
 
     /**
@@ -46,6 +66,18 @@ object DemoProjectFactory {
         /** 每段素材复用的演示工程视频序号（0..4，循环使用），由安装器回填 filePath / thumbnailPath。 */
         val sourceSceneIndices: List<Int>
     )
+
+    /** 是否为当前版本（R18 窗边自习桌）的演示工程：必须同时带演示标识且标题属于当前演示线。 */
+    fun isCurrentDemoProject(project: ProjectEntity): Boolean =
+        project.isDemoData && project.title.startsWith(DEMO_TITLE)
+
+    /** 口述主片：携带主线原句的片段（用于「只换画面，保留原声」）。 */
+    fun isDemoQuoteClip(clip: ClipEntity): Boolean =
+        clip.voiceNote.contains(MAIN_QUOTE) || clip.subtitleDraft.contains(MAIN_QUOTE)
+
+    /** 可试用的画面候选：带候选标签的生成素材（第 3 段「窗边自习桌中景」）。 */
+    fun isDemoPictureCandidate(clip: ClipEntity): Boolean =
+        clip.visualTags.split(',').any { it.trim() == CANDIDATE_CLIP_TAG }
 
     fun buildTimeCapsuleDemoSeed(
         projectId: Long,
@@ -162,8 +194,9 @@ object DemoProjectFactory {
         val project = ProjectEntity(
             id = projectId,
             title = DEMO_TITLE,
-            templateName = SceneTemplate.FOOD_EXPLORE.name,
-            userIntent = "$DEMO_MARKER 用 5 个镜头记录一次虚构的街角咖啡探店，体验离线编排、事实核对与导出。",
+            templateName = SceneTemplate.CUSTOM.name,
+            userIntent = "$DEMO_MARKER 程序生成的窗边自习桌演示（非真实拍摄）：5 段生成画面 + 1 个缺口，" +
+                "体验发现缺口、补拍或用示例画面替换、核对导出。主线原句：$MAIN_QUOTE（$MAIN_QUOTE_SCOPE_NOTE）。$DEMO_VERSION_LABEL。",
             createdAt = now,
             updatedAt = now,
             lastPlanEngine = "演示数据 · 待离线编排",
@@ -176,11 +209,12 @@ object DemoProjectFactory {
             isDemoData = true
         )
         val specs = listOf(
-            SlotSpec("演示 · 街角环境全景", ShotType.WIDE, "交代虚构小店与街道的空间关系（3~5 秒）"),
+            SlotSpec("演示 · 窗边自习区全景", ShotType.WIDE, "交代窗边座位、光线与整体空间（3~5 秒）"),
             SlotSpec("演示 · 推门入座转场", ShotType.TRANSITION, "用遮挡移开完成进入室内的视觉衔接"),
-            SlotSpec("演示 · 桌面与座位中景", ShotType.MEDIUM, "呈现桌面布局和座位关系"),
-            SlotSpec("演示 · 咖啡拉花特写", ShotType.CLOSE_UP, "靠近拍杯面纹理，注意稳定与对焦"),
-            SlotSpec("演示 · 现场感受口述", ShotType.TALKING, "录一句虚构的口感、价格与推荐理由")
+            SlotSpec(CANDIDATE_CLIP_LABEL, ShotType.MEDIUM, "呈现窗边桌面、座位与自习状态"),
+            SlotSpec("演示 · 桌面与饮品细节", ShotType.CLOSE_UP, "靠近拍杯面与桌面纹理，注意稳定与对焦"),
+            SlotSpec(GAP_SLOT_TITLE, ShotType.CLOSE_UP, GAP_SLOT_GUIDANCE),
+            SlotSpec("演示 · 现场口述（限定范围）", ShotType.TALKING, "录一句真实感受：$MAIN_QUOTE。只描述我坐的这桌，不推断全店。")
         )
         val slots = specs.mapIndexed { index, spec ->
             ShotSlotEntity(
@@ -193,14 +227,32 @@ object DemoProjectFactory {
                 isCompleted = false
             )
         }
+        // 5 段素材依次对应槽位 0、1、2、3、5；槽位 4「桌边插座特写」没有素材，形成可恢复缺口。
+        val clipSlotIndices = listOf(0, 1, 2, 3, 5)
         val notes = listOf(
             "",
             "",
-            "$DEMO_MARKER 桌面是暖色灯光，座位很安静。",
-            "$DEMO_MARKER 咖啡拉花轮廓清楚，杯垫是米白色。",
-            "$DEMO_MARKER 这杯拿铁18元，奶泡比较细，窗边光线很舒服。"
+            "",
+            "",
+            "$DEMO_MARKER $MAIN_QUOTE。"
         )
-        val clips = specs.mapIndexed { index, spec ->
+        val visualTags = listOf(
+            "演示数据,程序生成,窗边,自习区,环境",
+            "演示数据,程序生成,推门,转场",
+            "演示数据,程序生成,窗边,自习桌,桌面,$CANDIDATE_CLIP_TAG",
+            "演示数据,程序生成,桌面,杯垫,细节",
+            "演示数据,程序生成,口述,限定范围"
+        )
+        val selectionReasons = listOf(
+            "演示数据 · 窗边自习区全景",
+            "演示数据 · 推门入座转场",
+            "演示数据 · 换画面候选（窗边自习桌中景）",
+            "演示数据 · 桌面与饮品细节",
+            "演示数据 · 口述镜头（保留原声与限定范围）"
+        )
+        val locationHints = listOf("$DEMO_MARKER 虚构大学城 · 窗边自习咖啡店", "", "", "", "")
+        val clips = clipSlotIndices.mapIndexed { index, slotIndex ->
+            val spec = specs[slotIndex]
             ClipEntity(
                 id = 0L,
                 projectId = projectId,
@@ -213,51 +265,52 @@ object DemoProjectFactory {
                 stabilityScore = 90 - index * 2,
                 engineTag = DEMO_ENGINE_TAG,
                 voiceNote = notes[index],
-                locationHint = if (index == 0) "$DEMO_MARKER 虚构街角咖啡小店" else "",
+                locationHint = locationHints[index],
                 capturedAt = now + index * 1_000L,
                 timelineOrder = index,
                 includeInEdit = true,
-                selectionReason = "演示数据 · 等待离线编排",
+                selectionReason = selectionReasons[index],
                 subtitleDraft = notes[index].removePrefix("$DEMO_MARKER "),
-                visualTags = "演示数据,程序生成",
+                visualTags = visualTags[index],
                 contributorTag = "演示数据"
             )
         }
         val facts = listOf(
-            FactCheckDraft(FactCategory.PRICE, "演示数据 · 口述价格", "18元", sourceClipId = 0L),
-            FactCheckDraft(FactCategory.PLACE, "演示数据 · 拍摄地点", "虚构街角咖啡小店", sourceClipId = 0L),
-            FactCheckDraft(FactCategory.OTHER, "演示数据 · 体验描述", "奶泡细腻、窗边光线舒适（虚构）", sourceClipId = 0L)
+            FactCheckDraft(FactCategory.PLACE, "演示数据 · 自习地点", "虚构大学城 · 窗边自习咖啡店", sourceClipId = 0L),
+            FactCheckDraft(FactCategory.OTHER, "演示数据 · 口述限定范围", SCOPED_FACT_VALUE, sourceClipId = 4L),
+            FactCheckDraft(FactCategory.OTHER, "演示数据 · 口述感受", "窗边很适合自习", sourceClipId = 4L)
         )
         // 演示工程自带一份端侧规则生成的章节（标注来源与切分依据），首次打开剪辑台即可看到章节轨与章节卡
         val chapterPlan = ChapterPlannerEngine.plan(
-            clips = clips.mapIndexed { index, clip ->
+            clips = clipSlotIndices.mapIndexed { index, slotIndex ->
+                val spec = specs[slotIndex]
                 ChapterClipInput(
                     clipId = index + 1L,
                     orderIndex = index,
-                    shotType = specs[index].type,
-                    slotTitle = specs[index].title,
+                    shotType = spec.type,
+                    slotTitle = spec.title,
                     startMs = index * CLIP_DURATION_MS,
                     endMs = (index + 1) * CLIP_DURATION_MS,
                     voiceNote = notes[index],
-                    subtitleText = clip.subtitleDraft,
-                    verifiedFactValues = if (index == 4) listOf("18元") else emptyList()
+                    subtitleText = clips[index].subtitleDraft,
+                    verifiedFactValues = if (index == 4) listOf(SCOPED_FACT_VALUE) else emptyList()
                 )
             },
             style = NarrativeStyle.GUIDE,
             isDemoData = true
         )
         val demoProject = project.copy(chaptersJson = ChapterCodec.encode(chapterPlan.chapters, chapterPlan.engineLabel, false))
-        return DemoSeed(demoProject, slots, clips, facts)
+        return DemoSeed(demoProject, slots, clips, facts, clipSlotIndices)
     }
 
     fun materializeFacts(projectId: Long, clipIds: List<Long>): List<FactCheckEntity> =
         listOf(
-            FactCheckEntity(projectId = projectId, category = FactCategory.PRICE.name,
-                label = "演示数据 · 口述价格", valueText = "18元", sourceClipId = clipIds.getOrNull(4)),
             FactCheckEntity(projectId = projectId, category = FactCategory.PLACE.name,
-                label = "演示数据 · 拍摄地点", valueText = "虚构街角咖啡小店", sourceClipId = clipIds.getOrNull(0)),
+                label = "演示数据 · 自习地点", valueText = "虚构大学城 · 窗边自习咖啡店", sourceClipId = clipIds.getOrNull(0)),
             FactCheckEntity(projectId = projectId, category = FactCategory.OTHER.name,
-                label = "演示数据 · 体验描述", valueText = "奶泡细腻、窗边光线舒适（虚构）", sourceClipId = clipIds.getOrNull(4))
+                label = "演示数据 · 口述限定范围", valueText = SCOPED_FACT_VALUE, sourceClipId = clipIds.getOrNull(4)),
+            FactCheckEntity(projectId = projectId, category = FactCategory.OTHER.name,
+                label = "演示数据 · 口述感受", valueText = "窗边很适合自习", sourceClipId = clipIds.getOrNull(4))
         )
 
     private data class SlotSpec(val title: String, val type: ShotType, val guidance: String)

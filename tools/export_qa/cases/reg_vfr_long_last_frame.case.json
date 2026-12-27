@@ -1,0 +1,174 @@
+{
+  "schema_version": 1,
+  "case_id": "reg_vfr_long_last_frame",
+  "title": "回归·VFR 末帧显示时长：末帧 0.2 s（stts 独立项），旧检查器漏读 duration_time 会误判画面结束 10.0 s",
+  "input_id": "vfr_long_last_frame",
+  "media": "tools/export_qa/fixtures/vfr_long_last_frame.mp4",
+  "build": {
+    "version": "synthetic-fixture",
+    "commit": null,
+    "apk_sha256": null,
+    "media_origin": "synthetic_fixture_ffmpeg",
+    "note": "由 tools/export_qa/make_last_frame_fixture.py 基于 fixed normal.mp4 用 ffmpeg 生成无 B 帧 VFR 基底后做字节级 stts 修改（末帧 0.0333 s → 0.2 s，同步 mdhd/tkhd/elst/mvhd 与 stco）；脱敏合成样例，非真实素材。"
+  },
+  "constructed": true,
+  "content_kind": "synthetic_marked",
+  "privacy": {
+    "display_path": "media/syn_vfr.mp4"
+  },
+  "expected": {
+    "duration_s": 10.0,
+    "width": 640,
+    "height": 360,
+    "aspect": "16:9",
+    "audio_required": true,
+    "video_required": true,
+    "frame_timing": "cfr_required",
+    "allow_frame_gaps": false,
+    "main_color": [
+      22,
+      48,
+      110
+    ]
+  },
+  "speed": 1.0,
+  "trim": {
+    "source_start_s": 0.0,
+    "source_end_s": 10.0
+  },
+  "test_tone": {
+    "beep_hz": 2000.0,
+    "beep_source_times_s": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ],
+    "beep_duration_ms": 70,
+    "expected_audio_offset_ms": 0.0,
+    "audio_offset_reference_threshold_ms": 80.0,
+    "supplement_tones": [
+      {
+        "event_id": "ev_wide",
+        "clip": "supp_wide",
+        "freq_hz": 1000.0,
+        "source_amp": 0.04375
+      }
+    ]
+  },
+  "events": [
+    {
+      "id": "ev_wide",
+      "kind": "picture_replacement",
+      "clip": "supp_wide",
+      "fit": "FIT",
+      "source_window_s": [
+        3.0,
+        5.0
+      ],
+      "expected_output_window_s": [
+        3.0,
+        5.0
+      ],
+      "speed": 1.0,
+      "supplement_source_start_s": 0.0,
+      "color": [
+        255,
+        122,
+        0
+      ]
+    }
+  ],
+  "mask_regions": [
+    {
+      "id": "mainmask",
+      "clip": "main",
+      "l": 0.75,
+      "t": 0.7,
+      "r": 0.95,
+      "b": 0.85,
+      "mode": "MOSAIC",
+      "check": "presence_synthetic",
+      "absence_check": true,
+      "note": "DB 项目 3 片段 30 的 manualRedactRegionsJson: l=0.75,t=0.70,r=0.95,b=0.85"
+    },
+    {
+      "id": "suppmask",
+      "clip": "supp_wide",
+      "l": 0.05,
+      "t": 0.05,
+      "r": 0.28,
+      "b": 0.25,
+      "mode": "MOSAIC",
+      "check": "presence_synthetic",
+      "absence_check": true,
+      "note": "DB 项目 3 片段 31 的 manualRedactRegionsJson: l=0.05,t=0.05,r=0.28,b=0.25"
+    }
+  ],
+  "reference": {
+    "audio_path": "tools/export_qa/fixtures/main_base_audio_reference.wav",
+    "correlation_windows_output_s": [
+      [
+        0.5,
+        2.3
+      ],
+      [
+        3.05,
+        4.95
+      ],
+      [
+        5.5,
+        7.5
+      ]
+    ],
+    "continuity_windows_output_s": [
+      [
+        0.5,
+        2.3
+      ],
+      [
+        3.05,
+        4.95
+      ],
+      [
+        5.5,
+        7.5
+      ]
+    ],
+    "min_correlation": 0.5
+  },
+  "tolerances": {
+    "video_boundary_frames": 1.0,
+    "duration_tolerance_ms": 80.0,
+    "tail_diff_tolerance_ms": 80.0,
+    "designed_tail_audio": false,
+    "audio_offset_reference_threshold_ms": 80.0,
+    "audio_offset_drift_frames": 1.0,
+    "audio_rms_gain_db": 3.0,
+    "correlation_max_lag_ms": 250.0,
+    "min_correlation": 0.5,
+    "vfr_irregular_fraction": 0.05,
+    "frame_gap_factor": 1.5,
+    "leak_supp_ratio": 0.1,
+    "leak_ref_ratio": 2.0,
+    "leak_abs_floor": 0.002,
+    "color_tolerance": 60.0,
+    "mask_min_gray_frac": 0.45,
+    "mask_min_edge": 25.0,
+    "mask_absence_max_gray_frac": 0.25,
+    "mask_absence_max_edge": 20.0,
+    "timecode_max_abs_residual_ms": 50.0
+  },
+  "expected_verdict": "FAIL",
+  "expected_codes": [
+    "DURATION_MISMATCH",
+    "TAIL_MISMATCH",
+    "VFR"
+  ],
+  "notes": "P01 检查器回归：视频最后一帧 stts 时长 0.2 s（@15360），画面显示结束 10.1667 s；音频约 10.045 s。正确读取 ffprobe 帧 duration_time 后应报 DURATION_MISMATCH（画面 +166.7 ms）+ TAIL_MISMATCH（音频比画面短约 121.7 ms），VFR 仍由丢帧触发；旧版读 pkt_duration_time 取不到而退回中位数 33.33 ms，会把画面结束误算成 10.0 s 并漏报 duration/tail。"
+}

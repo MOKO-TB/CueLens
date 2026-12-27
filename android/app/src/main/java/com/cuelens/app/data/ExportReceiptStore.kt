@@ -12,13 +12,13 @@ import com.cuelens.app.receipt.LinkedExportInfo
  */
 object ExportReceiptStore {
 
-    private const val PREFS_NAME = "cuelens_export_receipts"
+    const val PREF_NAME = "cuelens_export_receipts"
     private const val KEY_ORDER = "exp_order"
     private const val KEY_PREFIX = "exp_"
     private const val MAX_ENTRIES = 32
 
     private fun prefs(context: Context) =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
 
     private fun keyFor(outputPath: String): String =
         KEY_PREFIX + CreationReceiptBuilder.sha256Hex(outputPath).take(24)
@@ -45,5 +45,16 @@ object ExportReceiptStore {
         val path = outputPath?.trim().orEmpty()
         if (path.isEmpty()) return null
         return CreationReceiptBuilder.decodeLinkedExport(prefs(context).getString(keyFor(path), null))
+    }
+
+    /** 当前本机保留的导出回执条数（供隐私盘点如实展示）。 */
+    fun count(context: Context): Int =
+        prefs(context).getString(KEY_ORDER, "").orEmpty()
+            .split(',')
+            .count { it.isNotBlank() }
+
+    /** 清除本机全部导出回执索引（同步 commit）；不影响已导出的成片与系统相册。 */
+    fun clear(context: Context) {
+        prefs(context).edit().clear().commit()
     }
 }

@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "case_id": "hist_v019_core_vfr",
+  "title": "v0.19.0 核心回归项目 2 导出（屏幕录制型未标记媒体）：VFR + 音视频尾长差，纯色判定不适用",
+  "input_id": "v0.19.0_核心回归_项目2五镜导出",
+  "media": "deliverables/CueLens_v0.19.0/samples/v0.19.0_核心回归_项目2五镜导出.mp4",
+  "build": {
+    "version": "0.19.0",
+    "commit": null,
+    "apk_sha256": null,
+    "media_origin": "historical_v0.19.0",
+    "note": "v0.19.0 历史媒体（随 278907f 提交入库）。v0.19.0 的单独构建提交未记录；同版本 APK 哈希见 deliverables/CueLens_v0.19.0/README.md（debug 1261736D…、release-unsigned 1CBF0BBD…），无法从成片反查安装包。"
+  },
+  "constructed": true,
+  "content_kind": "unmarked_footage",
+  "privacy": {
+    "display_path": "media/hist_v019_core_vfr.mp4"
+  },
+  "expected": {
+    "duration_s": null,
+    "width": null,
+    "height": null,
+    "aspect": null,
+    "audio_required": true,
+    "video_required": true,
+    "frame_timing": "cfr_required",
+    "allow_frame_gaps": false
+  },
+  "speed": 1.0,
+  "trim": {
+    "source_start_s": 0.0,
+    "source_end_s": null
+  },
+  "test_tone": {},
+  "events": [],
+  "mask_regions": [],
+  "reference": {},
+  "tolerances": {
+    "video_boundary_frames": 1.0,
+    "duration_tolerance_ms": 80.0,
+    "tail_diff_tolerance_ms": 80.0,
+    "designed_tail_audio": false,
+    "audio_offset_reference_threshold_ms": 80.0,
+    "audio_offset_drift_frames": 1.0,
+    "audio_rms_gain_db": 3.0,
+    "correlation_max_lag_ms": 250.0,
+    "min_correlation": 0.5,
+    "vfr_irregular_fraction": 0.05,
+    "frame_gap_factor": 1.5,
+    "leak_supp_ratio": 0.1,
+    "leak_ref_ratio": 2.0,
+    "leak_abs_floor": 0.002,
+    "color_tolerance": 60.0,
+    "mask_min_gray_frac": 0.45,
+    "mask_min_edge": 25.0,
+    "mask_absence_max_gray_frac": 0.25,
+    "mask_absence_max_edge": 20.0,
+    "timecode_max_abs_residual_ms": 50.0
+  },
+  "expected_verdict": "FAIL",
+  "expected_codes": [
+    "VFR",
+    "TAIL_MISMATCH"
+  ],
+  "notes": "屏幕录制/未标记媒体，不做纯色画面边界与遮罩自动判定；仅做流结构、逐帧 PTS、VFR 与尾长差检查。README 称其与项目 2 的 6.7 s 时间线对应，实测画面流 5.773 s（138 帧，r_frame_rate=120/1，平均约 24 fps，3.0 s 后帧间隔 57–75 ms），音频 6.63 s。"
+}

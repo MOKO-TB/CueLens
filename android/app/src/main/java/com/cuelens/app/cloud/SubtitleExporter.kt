@@ -12,65 +12,10 @@ import java.util.Locale
  */
 object SubtitleExporter {
 
-    private data class ExportCueItem(
-        val startMs: Long,
-        val endMs: Long,
-        val zh: String,
-        val en: String
-    )
-
     private fun flattenTimelineCues(
         clips: List<ClipEntity>,
         subtitleCues: List<SubtitleCueEntity>
-    ): List<ExportCueItem> {
-        val included = clips.filter { it.includeInEdit }.sortedBy { it.timelineOrder }
-        val cuesByClip = subtitleCues.groupBy { it.clipId }
-        val result = mutableListOf<ExportCueItem>()
-        var timelineMs = 0L
-
-        included.forEach { clip ->
-            val rawEnd = if (clip.trimEndMs > 0L) clip.trimEndMs else clip.durationMs
-            val safeStart = clip.trimStartMs.coerceIn(0L, (clip.durationMs - 500L).coerceAtLeast(0L))
-            val safeEnd = rawEnd.coerceIn((safeStart + 500L).coerceAtMost(clip.durationMs), clip.durationMs)
-            val dur = (safeEnd - safeStart).coerceAtLeast(500L)
-
-            val clipCues = cuesByClip[clip.id].orEmpty()
-                .filter { it.textZh.isNotBlank() || it.textEn.isNotBlank() }
-                .sortedBy { it.startMs }
-
-            if (clipCues.isNotEmpty()) {
-                clipCues.forEach { cue ->
-                    val clampedStart = cue.startMs.coerceIn(safeStart, safeEnd)
-                    val clampedEnd = cue.endMs.coerceIn(clampedStart, safeEnd)
-                    if (clampedEnd > clampedStart) {
-                        result.add(
-                            ExportCueItem(
-                                startMs = timelineMs + (clampedStart - safeStart),
-                                endMs = timelineMs + (clampedEnd - safeStart),
-                                zh = cue.textZh.trim(),
-                                en = cue.textEn.trim()
-                            )
-                        )
-                    }
-                }
-            } else {
-                val zh = clip.subtitleDraft.trim()
-                val en = clip.subtitleEn.trim()
-                if (zh.isNotEmpty() || en.isNotEmpty()) {
-                    result.add(
-                        ExportCueItem(
-                            startMs = timelineMs,
-                            endMs = timelineMs + dur,
-                            zh = zh,
-                            en = en
-                        )
-                    )
-                }
-            }
-            timelineMs += dur
-        }
-        return result
-    }
+    ) = readingTimeline(clips, subtitleCues).filterNot { it.empty }
 
     fun generateSrt(
         clips: List<ClipEntity>,

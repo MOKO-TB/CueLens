@@ -281,6 +281,12 @@ data class FrameMetrics(
 
 /**
  * 缺口雷达状态快照。
+ *
+ * 任务卡 02 起由 [com.cuelens.app.edge.ShotGoalEngine] 统一生成，所有入口共用同一份匹配与排序结果：
+ * - [coveredSlotIds]：有可用素材（已确认目标或可用候选）的槽位（兼容旧口径）；
+ * - [confirmedSlotIds] / [inEditSlotIds] / [candidateSlotIds]：分别对应「目标已确认」「已入剪」「仅候选」；
+ * - [nextSuggestedSlotId] 是「下一镜」动作的目标：已锁定时取下一个未完成目标；无缺口时指向可选补拍槽位，
+ *   同时 [nextShotIsOptionalRetake] 为 true，[nextShotBasisLabel] 说明依据。
  */
 data class GapRadarState(
     val totalSlots: Int,
@@ -290,7 +296,17 @@ data class GapRadarState(
     val nextSuggestedType: ShotType,
     val radarMessage: String,
     val qualityAlert: String?,
-    val missingTypes: List<ShotType>
+    val missingTypes: List<ShotType>,
+    val coveredSlotIds: Set<Long> = emptySet(),
+    val nextSuggestedSlotId: Long? = null,
+    val confirmedSlotIds: Set<Long> = emptySet(),
+    val inEditSlotIds: Set<Long> = emptySet(),
+    val candidateSlotIds: Set<Long> = emptySet(),
+    val lockedSlotId: Long? = null,
+    val optionalRetakeSlotId: Long? = null,
+    val nextShotIsOptionalRetake: Boolean = false,
+    val nextShotBasisLabel: String = "",
+    val slotStates: List<SlotGoalState> = emptyList()
 )
 
 /**
@@ -663,7 +679,13 @@ sealed class ExportStatus {
         val outputPath: String,
         val aiDisclosed: Boolean,
         val galleryUri: String? = null,
-        val savedToGallery: Boolean = false
+        val savedToGallery: Boolean = false,
+        /** S01：本地成片已通过可读校验但写入系统相册失败时的原因；null 表示无相册失败。 */
+        val galleryError: String? = null,
+        /** 重试写入相册时沿用同一工程标题 / 画幅后缀，不重新合成。 */
+        val galleryTitle: String = "CueLens",
+        val galleryAspectTag: String = "",
+        val galleryRetryInFlight: Boolean = false
     ) : ExportStatus()
     data class Failed(val message: String) : ExportStatus()
 }

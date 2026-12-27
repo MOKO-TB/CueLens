@@ -94,6 +94,8 @@ object BatchExportLogic {
         val outputPath: String = "",
         val galleryUri: String? = null,
         val savedToGallery: Boolean = false,
+        /** S01：本地成片成功但写入系统相册失败时的原因（本地文件仍可播放 / 分享）。 */
+        val galleryError: String = "",
         val errorMessage: String = "",
         val attempts: Int = 0
     ) {
@@ -197,7 +199,8 @@ object BatchExportLogic {
         index: Int,
         outputPath: String,
         galleryUri: String? = null,
-        savedToGallery: Boolean = false
+        savedToGallery: Boolean = false,
+        galleryError: String = ""
     ): BatchExportState {
         if (state.phase != BatchPhase.RUNNING || index != state.activeIndex) return state
         val item = state.items.getOrNull(index) ?: return state
@@ -208,6 +211,7 @@ object BatchExportLogic {
             outputPath = outputPath,
             galleryUri = galleryUri,
             savedToGallery = savedToGallery,
+            galleryError = if (savedToGallery) "" else galleryError,
             errorMessage = ""
         )
         return advanceToNext(state, updated)
@@ -292,6 +296,8 @@ object BatchExportLogic {
             BatchPhase.AWAITING_DECISION -> "第 ${state.activeStepNumber} / ${state.items.size} 个画幅导出失败"
             BatchPhase.FINISHED -> buildString {
                 append("已导出 ${state.successCount} 个画幅")
+                val galleryFailed = state.items.count { it.status == BatchItemStatus.SUCCESS && !it.savedToGallery && it.galleryError.isNotBlank() }
+                if (galleryFailed > 0) append(" · 其中 $galleryFailed 个本地可用但相册保存失败")
                 if (state.skippedCount > 0) append(" · 跳过 ${state.skippedCount} 个")
                 if (state.failedCount > 0) append(" · 失败 ${state.failedCount} 个")
             }

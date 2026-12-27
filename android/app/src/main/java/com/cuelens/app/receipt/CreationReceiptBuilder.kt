@@ -38,6 +38,7 @@ import kotlin.math.min
  * - SHA-256：文本 / 字节 / 本机文件整文件流式计算；
  * - 回执编号：`CLR-<UTC yyyyMMdd>-<12 位大写十六进制>`，由项目 + 时间线 + 导出时刻确定性推导；
  * - 内容摘要哈希（[CreationReceipt.contentHash]）与 JSON 输出 / 核验见 [CreationReceiptJson]；
+ * - 数字签名（ECDSA P-256）见 [ReceiptSignatureCodec]，离线验签见 [ReceiptSignatureVerifier]；
  * - 格式化输出见 [CreationReceiptFormatter]；
  * - MP4 metadata 键值（AI 辅助声明 + 回执编号）由 [buildMp4MetadataEntries] 生成，
  *   导出时经 Media3 `InAppMuxer` 写入 MP4 的 `moov/udta/meta`（`mdta`）键值。
@@ -45,8 +46,13 @@ import kotlin.math.min
 object CreationReceiptBuilder {
 
     const val RECEIPT_SCHEMA = "cuelens.creation-receipt"
-    const val RECEIPT_SCHEMA_VERSION = 1
+
+    /** v2：信封新增数字签名块（ECDSA P-256）；v1 旧版回执仍可按内容哈希校验（向后兼容）。 */
+    const val RECEIPT_SCHEMA_VERSION = 2
     const val RECEIPT_SCHEMA_ID = "$RECEIPT_SCHEMA/$RECEIPT_SCHEMA_VERSION"
+
+    /** 验签 / 核验支持的信封版本（1 = 旧版无签名，2 = 含签名块）。 */
+    val SUPPORTED_SCHEMA_VERSIONS: List<Int> = listOf(1, RECEIPT_SCHEMA_VERSION)
     const val HASH_ALGORITHM = "SHA-256"
     const val CANONICALIZATION = "sorted-keys-json/1"
     const val RECEIPT_NO_PREFIX = "CLR"
@@ -297,8 +303,13 @@ object CreationReceiptBuilder {
     // 回执构建
     // ---------------------------------------------------------------------
 
-    /** 构建完整创作回执（含内容摘要哈希）。所有字段来自真实输入，不编造。 */
-    fun assemble(request: CreationReceiptRequest): CreationReceipt {
+    /**
+     * 构建完整创作回执（含内容摘要哈希）。所有字段来自真实输入，不编造。
+     *
+     * [signer] 为可选数字签名执行器：提供时在内容哈希确定后对「回执编号 + contentHash」签名
+     * （Android 层为 Keystore 实现，JVM 单测可用标准 KeyPair）；为 null 或签名失败时如实标注未签名及原因。
+     */
+    fun assemble(request: CreationReceiptRequest, signer: ReceiptPayloadSigner? = null): CreationReceipt {
         val project = request.project
         val included = request.clips
             .filter { it.includeInEdit }
@@ -633,7 +644,18 @@ object CreationReceiptBuilder {
                 )
                 else -> add("尚未导出成片：本回执基于当前时间线快照生成，回执编号未写入任何 MP4。")
             }
-            add("本回执由端侧生成，不含数字签名或可信时间戳：contentHash 可校验回执内容完整性，但不能单独证明生成者身份或生成时间；如需第三方存证，请自行保存 JSON / 可打印 HTML 与对应成片。")
+            if (signer != null) {
+                add(
+                    "数字签名：本次生成启用本机密钥签名（ECDSA P-256 / SHA256withECDSA；Android 上密钥由 Android Keystore 生成与管理，硬件支持时优先 StrongBox/TEE 硬件密钥），" +
+                        "签名对象为「回执编号 + contentHash」；实际是否签名以 JSON signature.signed 为准，密钥不可用时如实标注未签名及原因。" +
+                        "签名不含可信时间戳，公钥为本机自签（无第三方 CA 背书），仅证明持有该本机密钥者认可此内容摘要；如需第三方存证，请自行保存 JSON / 可打印 HTML 与对应成片。"
+                )
+            } else {
+                add(
+                    "本回执未附加数字签名（本次生成未提供签名密钥）：contentHash 可校验回执内容完整性，但不能证明生成者身份或生成时间；不含可信时间戳。" +
+                        "如需第三方存证，请自行保存 JSON / 可打印 HTML 与对应成片。"
+                )
+            }
             add("源素材 SHA-256 针对本机源文件整文件计算（非裁剪子段）；文件缺失或不可读时如实标注，不填充哈希。回执仅保留文件名，不含本机目录。")
             add("成片 SHA-256 针对目标成片文件整文件计算；尚未导出、文件缺失或不可读时如实标注。")
             add("PDF 未直接生成：本回执提供可打印 HTML（浏览器打开后「打印 → 另存为 PDF」）与 TXT / Markdown，不新增 PDF 依赖。")
@@ -658,7 +680,16 @@ object CreationReceiptBuilder {
             limitations = limitations
         )
         val contentHash = CreationReceiptJson.computeContentHash(CreationReceiptJson.contentJsonOf(base))
-        return base.copy(contentHash = contentHash)
+        val hashed = base.copy(contentHash = contentHash)
+        // 签名在内容哈希确定后执行：签名原文覆盖「回执编号 + contentHash」，传递性覆盖全部被哈希内容；
+        // 签名块位于信封（不参与 contentHash），失败 / 未提供签名器时如实标注未签名及原因。
+        val signature = if (signer == null) {
+            ReceiptSignature.unsigned("本次生成未提供签名密钥，未执行数字签名")
+        } else {
+            runCatching { signer.sign(ReceiptSignatureCodec.payloadText(receiptNo, contentHash)) }
+                .getOrElse { e -> ReceiptSignature.unsigned("签名失败（${e.javaClass.simpleName}），本回执未签名") }
+        }
+        return hashed.copy(signature = signature)
     }
 
     // ---------------------------------------------------------------------

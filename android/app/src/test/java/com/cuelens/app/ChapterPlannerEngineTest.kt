@@ -262,6 +262,6 @@ class ChapterPlannerEngineTest {
         // 边界与单独运行引擎的结果一致；片段 id 为演示工程的临时序号，安装后由时间线重算
         assertEquals(listOf(0L, 4000L, 16_000L), decoded.chapters.map { it.startMs })
         assertEquals(20_000L, decoded.chapters.last().endMs)
-        assertTrue(decoded.chapters.any { it.reason.contains("已核对事实：18元") })
+        assertTrue(decoded.chapters.any { it.reason.contains("已核对事实：${com.cuelens.app.cloud.DemoProjectFactory.SCOPED_FACT_VALUE}") })
     }
 }

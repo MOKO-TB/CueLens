@@ -92,6 +92,11 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import com.cuelens.app.ui.components.CueSecondaryButton
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -235,6 +240,8 @@ import com.cuelens.app.ui.theme.CueTypography
 import com.cuelens.app.util.VideoThumbnailBox
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.material.icons.outlined.HealthAndSafety
+import androidx.compose.material.icons.outlined.Inventory2
 import java.io.File
 import java.util.Locale
 
@@ -244,6 +251,7 @@ import java.util.Locale
 internal fun EditExportDockCard(
     burnOverlaysOnExport: Boolean,
     onToggleBurnOverlays: (Boolean) -> Unit,
+    onOpenReadingCheck: () -> Unit,
     blurPasserbyFaces: Boolean,
     onToggleBlurPasserby: (Boolean) -> Unit,
     aiDisclosureEnabled: Boolean,
@@ -280,8 +288,8 @@ internal fun EditExportDockCard(
     onExportOtioProject: () -> Unit = {},
     chapterCount: Int = 0,
     includeChaptersInOtio: Boolean = true,
-    onOpenPublishPack: () -> Unit = {},
-    onOpenFeedback: () -> Unit = {},
+    onOpenReleasePack: () -> Unit = {},
+    onOpenPrePublishCheck: () -> Unit = {},
     onShareSubtitle: (String) -> Unit,
     onOpenMedia: (path: String, shareMode: Boolean) -> Unit
 ) {
@@ -347,6 +355,7 @@ internal fun EditExportDockCard(
             }
             Switch(checked = burnOverlaysOnExport, onCheckedChange = onToggleBurnOverlays)
         }
+        ReadingCheckEntry(burnOverlaysOnExport, onOpenReadingCheck)
 
         Spacer(modifier = Modifier.height(4.dp))
         Row(
@@ -390,6 +399,28 @@ internal fun EditExportDockCard(
             }
             Switch(checked = voiceEnhanceDspEnabled, onCheckedChange = onToggleVoiceEnhanceDsp)
         }
+
+        Spacer(modifier = Modifier.height(10.dp))
+        // 一句话发布物料包入口：解析 → 方案预览 → 确认后依次产出（沿用下方导出的全部门禁）
+        CueTonalButton(
+            text = "一句话发布物料包 · 成片 + 封面 + 长图 + 文案 + 章节 + 回执",
+            onClick = onOpenReleasePack,
+            status = CueStatus.INFO,
+            icon = Icons.Outlined.Inventory2,
+            compact = false,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        Spacer(modifier = Modifier.height(10.dp))
+        // 发布前合规总检入口：仅作提示与引导，不改变下方导出按钮的既有门禁（任务卡 07 换画面、任务卡 08 原意检查均已并入）
+        CueTonalButton(
+            text = "发布前合规总检（逐项体检与去处理）",
+            onClick = onOpenPrePublishCheck,
+            status = CueStatus.INFO,
+            icon = Icons.Outlined.HealthAndSafety,
+            compact = false,
+            modifier = Modifier.fillMaxWidth()
+        )
 
         Spacer(modifier = Modifier.height(10.dp))
         Button(
@@ -547,103 +578,140 @@ internal fun EditExportDockCard(
             }
         }
 
+        if (exportStatus == ExportStatus.Idle && !lastExportPath.isNullOrBlank()) {
+            CueTextAction("播放上次成片", onClick = { onOpenMedia(lastExportPath, false) })
+        }
+    }
+}
+
+@Composable
+internal fun ExportResultCard(
+    exportStatus: ExportStatus,
+    lastExportPath: String?,
+    onRetryExport: () -> Unit,
+    onRetryGallerySave: () -> Unit,
+    onReturnToEdit: () -> Unit,
+    onOpenMedia: (String, Boolean) -> Unit,
+    onOpenCreationReceipt: () -> Unit,
+    onOpenPublishPack: () -> Unit,
+    onOpenFeedback: () -> Unit
+) {
+    if (exportStatus == ExportStatus.Idle) return
+    val phase = exportStatus.resultPhase()
+    val tone = when (phase) {
+        ExportPhase.FAILED -> CueColors.AccentCoralInk
+        ExportPhase.GALLERY_FAILED -> CueColors.AccentAmberInk
+        ExportPhase.SAVED, ExportPhase.LOCAL -> CueColors.AccentEmeraldInk
+        else -> CueColors.AccentBlue
+    }
+    val symbol = when (phase) {
+        ExportPhase.FAILED, ExportPhase.GALLERY_FAILED -> Icons.Outlined.WarningAmber
+        ExportPhase.SAVED, ExportPhase.LOCAL -> Icons.Outlined.CheckCircle
+        else -> Icons.Outlined.MovieCreation
+    }
+    StudioCard(cornerRadius = 24.dp, contentPadding = 14.dp, borderColor = tone.copy(alpha = .32f)) {
+        Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+            verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(34.dp).clip(CircleShape).background(tone.copy(alpha = .12f)),
+                contentAlignment = Alignment.Center) {
+                Icon(symbol, null, Modifier.size(20.dp), tint = tone)
+            }
+            Spacer(Modifier.width(9.dp))
+            Text(phase.title, Modifier.weight(1f), color = CueColors.InkPrimary,
+                fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 22.sp)
+            if (exportStatus is ExportStatus.Running) {
+                Text("${exportStatus.progressPercent.coerceIn(0, 100)}%", color = tone, fontWeight = FontWeight.Bold)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
         when (exportStatus) {
             is ExportStatus.Running -> {
-                Spacer(modifier = Modifier.height(8.dp))
                 LinearProgressIndicator(
-                    progress = { exportStatus.progressPercent / 100f },
-                    modifier = Modifier.fillMaxWidth(),
-                    color = CueColors.AccentBlue,
-                    trackColor = CueColors.SurfaceMuted
+                    progress = { exportStatus.progressPercent.coerceIn(0, 100) / 100f },
+                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                    color = CueColors.AccentBlue, trackColor = CueColors.SurfaceMuted
                 )
-                Text(
-                    text = "本地预混与多轨合成中：${exportStatus.progressPercent}%",
-                    fontSize = 12.sp,
-                    color = CueColors.InkSecondary
-                )
+                Spacer(Modifier.height(8.dp))
+                ResultNote("正在本地合成画面和声音，请等待导出完成。")
             }
-
             is ExportStatus.Success -> {
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = CueColors.AccentEmerald)
-                    Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (exportStatus.savedToGallery) {
-                        "已导出并直接保存至系统相册！(Movies/CueLens)"
-                    } else {
-                        "导出成功！${if (exportStatus.aiDisclosed) "[含 AI 辅助声明]" else ""}"
-                    },
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = CueColors.AccentEmerald
-                )
-            }
-            Text(text = exportStatus.outputPath, fontSize = 11.sp, color = CueColors.InkSecondary)
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(
-                    onClick = { onOpenMedia(exportStatus.outputPath, false) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Outlined.PlayArrow, contentDescription = null)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("播放成片")
+                val galleryEntry = exportStatus.galleryUri
+                when (phase) {
+                    ExportPhase.SAVED -> ResultNote("已导出并保存至系统相册（Movies/CueLens）")
+                    ExportPhase.GALLERY_FAILED -> {
+                        ResultNote("本地成片已导出，但写入系统相册失败；本地成片已通过校验，可播放 / 分享，相册中没有本次条目。可重试保存，无需重新合成。")
+                        ResultNote(exportStatus.galleryError.orEmpty(), warning = true)
+                    }
+                    ExportPhase.RETRYING -> {
+                        LinearProgressIndicator(Modifier.fillMaxWidth(), color = CueColors.AccentBlue)
+                        ResultNote("正在重试写入系统相册，仍可播放本地成片。")
+                    }
+                    else -> ResultNote("本地成片已生成，可播放或分享；尚未确认保存到系统相册。")
                 }
-                OutlinedButton(
-                    onClick = { onOpenMedia(exportStatus.outputPath, true) },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(Icons.Outlined.Share, contentDescription = null)
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("分享")
+                if (phase == ExportPhase.GALLERY_FAILED || phase == ExportPhase.RETRYING) {
+                    Spacer(Modifier.height(8.dp))
+                    CuePrimaryButton("重试保存到相册", onRetryGallerySave, Modifier.fillMaxWidth(),
+                        enabled = !exportStatus.galleryRetryInFlight, loading = exportStatus.galleryRetryInFlight)
+                    CueTextAction("返回编辑", onClick = onReturnToEdit, modifier = Modifier.fillMaxWidth())
+                }
+                Spacer(Modifier.height(6.dp))
+                ExportActionPair(
+                    "播放成片", { onOpenMedia(exportStatus.outputPath, false) },
+                    "分享", { onOpenMedia(exportStatus.outputPath, true) }
+                )
+                var expanded by remember(exportStatus.outputPath) { mutableStateOf(false) }
+                CueTextAction(if (expanded) "收起文件与发布工具" else "文件与发布工具",
+                    onClick = { expanded = !expanded }, modifier = Modifier.fillMaxWidth())
+                if (expanded) {
+                    ResultNote(when {
+                        !exportStatus.savedToGallery -> "相册条目：尚未确认写入"
+                        galleryEntry.isNullOrBlank() -> "相册条目：已写入系统相册 Movies/CueLens"
+                        galleryEntry.startsWith("content://") -> "相册条目：$galleryEntry"
+                        else -> "相册文件：$galleryEntry"
+                    })
+                    ResultNote("本地工作副本：${exportStatus.outputPath}")
+                    if (phase == ExportPhase.GALLERY_FAILED) ResultNote("本地成片已通过校验")
+                    if (exportStatus.aiDisclosed) ResultNote("含 AI 辅助声明")
+                    CueTextAction("查看创作回执", onClick = onOpenCreationReceipt, modifier = Modifier.fillMaxWidth())
+                    CueTextAction("生成封面和发布文案", onClick = onOpenPublishPack, modifier = Modifier.fillMaxWidth())
+                    CueTextAction("记录体验反馈（匿名）", onClick = onOpenFeedback, modifier = Modifier.fillMaxWidth())
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = onOpenCreationReceipt,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Outlined.Description, contentDescription = null, modifier = Modifier.size(15.dp), tint = CueColors.AccentBlue)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("生成可验证创作回执（素材 SHA-256 / 数据护照）", fontSize = 11.sp, color = CueColors.InkPrimary)
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            Button(
-                onClick = onOpenPublishPack,
-                modifier = Modifier.fillMaxWidth(),
-                colors = ButtonDefaults.buttonColors(containerColor = CueColors.AccentBlue)
-            ) {
-                Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp), tint = CueColors.OnInkPrimary)
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("生成封面图与防幻觉发布文案", fontSize = 12.sp, color = CueColors.OnInkPrimary, fontWeight = FontWeight.SemiBold)
-            }
-            // 非强制入口：导出完成后可顺手记录本次体验（仅存本机、匿名）
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "这次拍剪体验如何？",
-                    fontSize = 11.sp,
-                    color = CueColors.InkSecondary,
-                    modifier = Modifier.weight(1f)
-                )
-                CueTextAction(text = "记录体验反馈（匿名）", onClick = onOpenFeedback, status = CueStatus.INFO)
-            }
-            }
-
             is ExportStatus.Failed -> {
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(exportStatus.message, fontSize = 12.sp, color = CueColors.AccentCoral)
-            }
-
-            ExportStatus.Idle -> {
-                lastExportPath?.let { prev ->
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text("上次导出：$prev", fontSize = 11.sp, color = CueColors.InkSecondary)
+                ResultNote("合成未完成：本次没有生成新成片，也没有写入系统相册；工程与上次成功成片已保留。")
+                ResultNote(exportStatus.message, warning = true)
+                Spacer(Modifier.height(8.dp))
+                ExportActionPair("重试导出", onRetryExport, "返回编辑", onReturnToEdit)
+                lastExportPath?.takeIf { it.isNotBlank() }?.let { prev ->
+                    CueTextAction("上次成功成片仍保留 · 播放", onClick = { onOpenMedia(prev, false) },
+                        modifier = Modifier.fillMaxWidth())
                 }
+            }
+            ExportStatus.Idle -> Unit
+        }
+    }
+}
+
+@Composable
+private fun ResultNote(message: String, warning: Boolean = false) {
+    Text(message, fontSize = 13.sp, lineHeight = 19.sp,
+        color = if (warning) CueColors.AccentCoralInk else CueColors.InkSecondary)
+}
+
+@Composable
+private fun ExportActionPair(
+    primary: String, onPrimary: () -> Unit, secondary: String, onSecondary: () -> Unit
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth.value < 218 * LocalConfiguration.current.fontScale) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                CuePrimaryButton(primary, onPrimary, Modifier.fillMaxWidth())
+                CueSecondaryButton(secondary, onSecondary, Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                CuePrimaryButton(primary, onPrimary, Modifier.weight(1f))
+                CueSecondaryButton(secondary, onSecondary, Modifier.weight(1f))
             }
         }
     }
@@ -702,7 +770,7 @@ internal fun OpenFilmCompactAiCard(
                         verticalPadding = 2.dp,
                         cornerRadius = 6.dp
                     ) {
-                        Text("离线听力就绪", fontSize = 9.sp, color = CueColors.AccentEmerald, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
+                        Text("离线听写就绪", fontSize = 9.sp, color = CueColors.AccentEmerald, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -1392,7 +1460,11 @@ internal fun BatchExportSection(
                         val (statusText, statusColor) = when (item.status) {
                             BatchItemStatus.PENDING -> "等待中" to CueColors.InkSecondary
                             BatchItemStatus.RUNNING -> "导出中 ${item.progressPercent}%" to CueColors.AccentBlue
-                            BatchItemStatus.SUCCESS -> (if (item.savedToGallery) "已完成 · 已存相册" else "已完成 · 已写入导出目录") to CueColors.AccentEmeraldInk
+                            BatchItemStatus.SUCCESS -> when {
+                                item.savedToGallery -> "已完成 · 已存相册" to CueColors.AccentEmeraldInk
+                                item.galleryError.isNotBlank() -> "已完成 · 本地可用 · 相册保存失败" to CueColors.AccentAmberInk
+                                else -> "已完成 · 已写入导出目录" to CueColors.AccentEmeraldInk
+                            }
                             BatchItemStatus.FAILED -> "导出失败" to CueColors.AccentCoralInk
                             BatchItemStatus.SKIPPED -> "已跳过" to CueColors.AccentAmberInk
                         }
@@ -1430,6 +1502,14 @@ internal fun BatchExportSection(
                                 Text("分享", fontSize = 11.sp, color = CueColors.AccentBlue)
                             }
                         }
+                    }
+                    if (item.status == BatchItemStatus.SUCCESS && !item.savedToGallery && item.galleryError.isNotBlank()) {
+                        Text(
+                            text = "本地成片已通过校验，可播放 / 分享；但写入系统相册失败：${item.galleryError}（相册未留下本次条目）",
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp,
+                            color = CueColors.AccentAmberInk
+                        )
                     }
                     if (item.status == BatchItemStatus.FAILED) {
                         Text(
@@ -1469,13 +1549,19 @@ internal fun BatchExportSection(
             if (batchExport.isFinished) {
                 Spacer(modifier = Modifier.height(4.dp))
                 val unfinished = batchExport.hasUnfinished
+                val galleryFailedCount = batchExport.items.count {
+                    it.status == BatchItemStatus.SUCCESS && !it.savedToGallery && it.galleryError.isNotBlank()
+                }
                 CueStatusBanner(
-                    message = BatchExportLogic.summaryText(batchExport) + if (unfinished) {
-                        "；跳过的画幅未生成文件，可点「重试未完成画幅」重新排队（已完成画幅不会重新导出或覆盖）。"
-                    } else {
-                        "；全部画幅已写入导出目录并同步系统相册（Movies/CueLens），文件名均带画幅后缀。"
+                    message = BatchExportLogic.summaryText(batchExport) + when {
+                        unfinished ->
+                            "；跳过的画幅未生成文件，可点「重试未完成画幅」重新排队（已完成画幅不会重新导出或覆盖）。"
+                        galleryFailedCount > 0 ->
+                            "；本地成片均已写入导出目录并可播放 / 分享，其中 $galleryFailedCount 个未写入系统相册 Movies/CueLens（见上方原因），未留下待发布项。"
+                        else ->
+                            "；全部画幅已写入导出目录并同步系统相册（Movies/CueLens），文件名均带画幅后缀。"
                     },
-                    status = if (unfinished) CueStatus.WARNING else CueStatus.SUCCESS
+                    status = if (unfinished || galleryFailedCount > 0) CueStatus.WARNING else CueStatus.SUCCESS
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Row(

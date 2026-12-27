@@ -165,4 +165,4 @@ Set-Location android
 - **域偏移**：景别模型训练于横版电影静帧，竖屏相机帧直接拉伸到 48×48；真实相机画面的表现可能低于 5 折 OOF 指标。
 - **美学模型**：AADB 仅限研究 / 非商业；SROCC ≈ 0.47 为中等偏弱；AADB 验证集子集（373 张）指标更低（SROCC 0.227），泛化稳定性有限。
 - **运行时不通用**：`OnnxMiniRuntime` 只覆盖当前模型的算子子集，不追求加载任意 ONNX；替换模型时需同步确认算子白名单与 `manifest.json`。
-- **未改动**：Gradle 依赖、版本号（仍为 `0.11.0-preliminary-enhancements` / versionCode 15）、既有测试。
+- **未改动**：`docs/02_初赛项目计划书.md`、Gradle 依赖、版本号（仍为 `0.11.0-preliminary-enhancements` / versionCode 15）、既有测试。

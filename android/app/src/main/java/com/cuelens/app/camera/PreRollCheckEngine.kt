@@ -73,4 +73,23 @@ object PreRollCheckEngine {
         }
         return PreRollCheckReport(items = items, overallSeverity = overall, summary = summary)
     }
+
+    /** 硬件类体检项：电量 / 温控 / 存储。镜面与防抖由实时画面指标统一判定，避免同一问题两套口径。 */
+    val HARDWARE_KEYS: Set<String> = setOf("battery", "thermal", "storage")
+
+    /**
+     * 仅返回硬件类未通过项（[CheckSeverity.WARN] / [CheckSeverity.CRITICAL]），按紧急程度从高到低：
+     * 预警优先于提醒；同级按 存储 > 温控 > 电量。
+     *
+     * 供 R14 现场拍摄质量助手转为短行动建议（如「存储将满，先导出再拍」）；不改变原有体检项与文案。
+     */
+    fun hardwareWarnings(report: PreRollCheckReport): List<PreRollCheckItem> {
+        val keyRank = mapOf("storage" to 3, "thermal" to 2, "battery" to 1)
+        return report.items
+            .filter { it.key in HARDWARE_KEYS && it.severity != CheckSeverity.PASS }
+            .sortedWith(
+                compareByDescending<PreRollCheckItem> { if (it.severity == CheckSeverity.CRITICAL) 1 else 0 }
+                    .thenByDescending { keyRank[it.key] ?: 0 }
+            )
+    }
 }

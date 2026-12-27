@@ -79,4 +79,37 @@ class ApiKeyCipherTest {
         assertNull(AesGcmKeyCodec.decrypt("ENC1:!!!invalid!!!", key))
         assertNull(AesGcmKeyCodec.decrypt("ENC1:AAAA", key))
     }
+
+    @Test
+    fun `encodeWithIv wraps provider iv and ciphertext in same ENC1 format and decrypts`() {
+        // 模拟 AndroidKeyStore Provider 生成 12 字节 IV 后的封装路径（加密由 Provider 完成，这里只验证编码/解码）。
+        val key = generateKey()
+        val iv = ByteArray(12) { (it + 1).toByte() }
+        val plain = "sk-provider-iv-roundtrip-密钥"
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, iv))
+        val cipherBytes = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        val encoded = AesGcmKeyCodec.encodeWithIv(iv, cipherBytes)
+        assertTrue(AesGcmKeyCodec.isEncryptedFormat(encoded))
+        assertTrue(encoded.startsWith("ENC1:"))
+        assertFalse(encoded.contains(plain))
+        // 密文 payload 前 12 字节就是 Provider 提供的 IV，其余为密文+Tag。
+        val payload = java.util.Base64.getDecoder().decode(encoded.removePrefix("ENC1:"))
+        assertEquals(12 + cipherBytes.size, payload.size)
+        assertTrue(iv.contentEquals(payload.copyOfRange(0, 12)))
+        assertEquals(plain, AesGcmKeyCodec.decrypt(encoded, key))
+    }
+
+    @Test
+    fun `encodeWithIv rejects non 12 byte iv and keeps empty plaintext convention`() {
+        val key = generateKey()
+        var threw = false
+        try {
+            AesGcmKeyCodec.encodeWithIv(ByteArray(8), ByteArray(4))
+        } catch (e: IllegalArgumentException) {
+            threw = true
+        }
+        assertTrue("encodeWithIv 必须拒绝非 12 字节 IV", threw)
+        assertEquals("", AesGcmKeyCodec.encrypt("", key))
+    }
 }

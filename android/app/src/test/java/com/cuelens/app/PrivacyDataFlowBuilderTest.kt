@@ -130,4 +130,17 @@ class PrivacyDataFlowBuilderTest {
         assertTrue(lan.destination.contains("局域网"))
         assertTrue(lan.destination.contains("不经互联网"))
     }
+
+    @Test
+    fun monitorAndReferenceFramesHaveDistinctDisclosureAndTriggers() {
+        val catalog = CloudDataFlowCatalog.items
+        val monitor = catalog.single { it.operation == "无线导演监看" }
+        assertEquals(CloudFlowStatus.LAN_ONLY, monitor.status)
+        assertTrue(monitor.destination.contains("明文"))
+        assertTrue(monitor.trigger.contains("PIN"))
+        val style = catalog.single { it.operation == "参考片风格标签" }
+        assertEquals(CloudFlowStatus.ON_USER_ACTION_WITH_KEY, style.status)
+        assertTrue(style.payload.contains("3 张"))
+        assertFalse(style.recordedByTelemetry)
+    }
 }

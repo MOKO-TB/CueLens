@@ -7,8 +7,9 @@ import com.cuelens.app.feedback.FeedbackPanelSnapshot
 import java.io.File
 
 /**
- * 匿名导出落盘：在应用外部私有目录 `Documents/CueLens/feedback/` 下写入
- * 试用反馈 CSV、对照评测 CSV 与 Markdown 汇总报告（与现有遥测 CSV 同一目录体系，可经 FileProvider 分享）。
+ * 匿名导出落盘：在应用专属外部目录 `Android/data/com.cuelens.app/files/Documents/CueLens/feedback/`
+ * （`getExternalFilesDir(DIRECTORY_DOCUMENTS)/CueLens/feedback`，不是系统公共 Documents；卸载应用会清除）
+ * 写入试用反馈 CSV、对照评测 CSV 与 Markdown 汇总报告（与现有遥测 CSV 同一目录体系，可经 FileProvider 分享）。
  */
 object FeedbackPanelFileExporter {
     const val EXPORT_DIR_NAME = "feedback"

@@ -19,10 +19,41 @@ data class ExposureStats(
     val shadowClipRatio: Float,
     val highlightClipRatio: Float,
     val skinSafeRatio: Float,
-    val advice: String
+    val advice: String,
+    /** 直方图是否包含有效亮度样本；false 时曝光按未知处理（R14：无信号保持未知）。 */
+    val hasSignal: Boolean = true
 )
 
+/**
+ * 曝光分级（R14 现场拍摄质量助手复用既有直方图结果，不新增相机 / 麦克风采集）。
+ *
+ * 阈值与 [LightRadarEngine] 的逆光 / 高光判定保持一致：
+ * - 逆光：暗部占比 ≥ 22% 且高光占比 ≥ 12%（暗部与高光同时偏高）；
+ * - 光线偏暗：平均亮度 ≤ 32% 或暗部占比 ≥ 30%；
+ * - 高光过曝：高光占比 ≥ 16% 或平均亮度 ≥ 80%；
+ * - 其余为正常；直方图为空 / 全零时为 [UNKNOWN]。
+ */
+enum class ExposureCondition(val label: String) {
+    UNKNOWN("未知"),
+    BALANCED("正常"),
+    TOO_DARK("光线偏暗"),
+    BACKLIT("逆光"),
+    OVEREXPOSED("高光过曝")
+}
+
 object ExposureMonitorEngine {
+    /** 逆光判定阈值（与 LightRadarEngine.backlitRisk 一致）。 */
+    const val BACKLIT_SHADOW_RATIO = 0.22f
+    const val BACKLIT_HIGHLIGHT_RATIO = 0.12f
+
+    /** 光线偏暗判定阈值（按归一化亮度 0..1）。 */
+    const val DARK_MEAN_NORM = 0.32f
+    const val DARK_SHADOW_RATIO = 0.30f
+
+    /** 高光过曝判定阈值。 */
+    const val OVEREXPOSED_HIGHLIGHT_RATIO = 0.16f
+    const val OVEREXPOSED_MEAN_NORM = 0.80f
+
     /**
      * 将 0..255 亮度映射为电影监视器伪色色值。
      */
@@ -42,8 +73,8 @@ object ExposureMonitorEngine {
      * 基于归一化亮度直方图（16~64 bin）估算欠曝/过曝/肤色安全比例与简短建议。
      */
     fun analyzeHistogram(bins: List<Float>): ExposureStats {
-        if (bins.isEmpty()) {
-            return ExposureStats(0.5f, 0f, 0f, 0f, "等待画面采样")
+        if (bins.isEmpty() || bins.none { it > 0f }) {
+            return ExposureStats(0.5f, 0f, 0f, 0f, "等待画面采样", hasSignal = false)
         }
         val total = bins.sum().coerceAtLeast(1e-5f)
         var mean = 0f
@@ -70,8 +101,28 @@ object ExposureMonitorEngine {
             shadowClipRatio = shadows.coerceIn(0f, 1f),
             highlightClipRatio = highlights.coerceIn(0f, 1f),
             skinSafeRatio = skinSafe.coerceIn(0f, 1f),
-            advice = advice
+            advice = advice,
+            hasSignal = true
         )
+    }
+
+    /**
+     * 把既有直方图统计归为四类可操作曝光状态；无有效亮度样本时返回 [ExposureCondition.UNKNOWN]。
+     *
+     * 判定顺序：逆光（暗部 + 高光同时偏高）→ 光线偏暗 → 高光过曝 → 正常。
+     * 边界为闭区间（`>=` / `<=`），便于用合成直方图做阈值边缘测试。
+     */
+    fun classifyCondition(stats: ExposureStats): ExposureCondition {
+        if (!stats.hasSignal) return ExposureCondition.UNKNOWN
+        val shadow = stats.shadowClipRatio.coerceIn(0f, 1f)
+        val highlight = stats.highlightClipRatio.coerceIn(0f, 1f)
+        val mean = stats.meanNorm.coerceIn(0f, 1f)
+        return when {
+            shadow >= BACKLIT_SHADOW_RATIO && highlight >= BACKLIT_HIGHLIGHT_RATIO -> ExposureCondition.BACKLIT
+            mean <= DARK_MEAN_NORM || shadow >= DARK_SHADOW_RATIO -> ExposureCondition.TOO_DARK
+            highlight >= OVEREXPOSED_HIGHLIGHT_RATIO || mean >= OVEREXPOSED_MEAN_NORM -> ExposureCondition.OVEREXPOSED
+            else -> ExposureCondition.BALANCED
+        }
     }
 
     fun formatPercent(ratio: Float): String = "${(ratio.coerceIn(0f, 1f) * 100f).roundToInt()}%"

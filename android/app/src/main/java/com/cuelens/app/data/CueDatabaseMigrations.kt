@@ -4,7 +4,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * Room 增量迁移注册表（保持 schema version = 18，避免升级时无条件清空用户历史工程）。
+ * Room 增量迁移注册表（保持 schema version = 19，避免升级时无条件清空用户历史工程）。
  */
 object CueDatabaseMigrations {
 
@@ -53,5 +53,14 @@ object CueDatabaseMigrations {
         }
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_17_18)
+    /**
+     * v18 -> v19 增量迁移：无损补齐跨片段事实一致性账本的用户裁决字段。
+     */
+    val MIGRATION_18_19: Migration = object : Migration(18, 19) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            addColumnIfMissing(db, "projects", "factLedgerJson", "TEXT NOT NULL DEFAULT ''")
+        }
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_17_18, MIGRATION_18_19)
 }

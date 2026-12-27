@@ -582,7 +582,7 @@ class SemanticRetrievalPluggableTest {
         assertEquals(0, runner.visionCalls)
         assertEquals(0, runner.textCalls)
         val c = clip(1L, tags = "夜景霓虹")
-        assertTrue(missingService.search("夜景", listOf(c)).isNotEmpty())
+        assertTrue(missingService.search("暗部点状高光", listOf(c)).isNotEmpty())
 
         // 2) 分词器损坏但 runner 可用 → 如实标注分词器解析失败并回退
         val badTokenizer = MobileClipSemanticBackend(

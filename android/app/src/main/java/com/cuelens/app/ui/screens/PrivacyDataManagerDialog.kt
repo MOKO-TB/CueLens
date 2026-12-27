@@ -146,10 +146,10 @@ fun PrivacyDataManagerDialog(
                     Text(
                         text = if (second) {
                             "再次确认：以下数据将被永久删除且无法恢复——全部项目与片段元数据、手动脱敏框、应用内保存的原片副本与导出成片、" +
-                                "AI 配音、离线语音模型（内置模型下次使用时自动恢复）、体验反馈与对照评测、反馈校准、授权审计日志、遥测记录、API Key 与桌面小组件快照。" +
+                                "AI 配音、离线语音模型（内置模型下次使用时自动恢复）、体验反馈与对照评测、反馈校准、授权审计日志、遥测记录、导出回执索引、API Key（含本机 Keystore 密钥）与桌面小组件快照。" +
                                 "系统相册中已导出到 Movies/CueLens 的成片由系统管理，不会被删除。"
                         } else {
-                            "将删除应用私有存储中的全部数据：项目 / 片段元数据、原片副本、缩略图、导出成片、配音、离线模型、反馈、校准、授权日志、遥测与 API Key。" +
+                            "将删除应用私有存储中的全部数据：项目 / 片段元数据、原片副本、缩略图、导出成片、配音、离线模型、反馈、校准、授权日志、遥测、导出回执与 API Key（含本机 Keystore 密钥）。" +
                                 "应用内保存的原片将被删除且无法恢复（系统相册中的成片不受影响）。是否继续？"
                         },
                         fontSize = CueTypography.bodySize,
@@ -409,7 +409,7 @@ fun PrivacyDataManagerDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text(
-                    text = "全部清除 = 项目与片段元数据 + 应用内原片副本 / 缩略图 / 配音 / 导出成片 + 离线模型 + 反馈 / 校准 / 授权日志 / 遥测 + API Key。系统相册中的成片不受影响。",
+                    text = "全部清除 = 项目与片段元数据 + 应用内原片副本 / 缩略图 / 配音 / 导出成片 + 离线模型 + 反馈 / 校准 / 授权日志 / 遥测 / 导出回执 + API Key（含 Keystore 密钥）。系统相册中的成片不受影响。",
                     fontSize = CueTypography.noteSize,
                     lineHeight = CueTypography.noteLine,
                     color = CueColors.InkSecondary

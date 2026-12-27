@@ -161,7 +161,9 @@ class PreliminaryEnhancementFixesTest {
         assertTrue(plan.facts.isNotEmpty())
 
         val slots = seed.slots.mapIndexed { idx, s -> s.copy(id = 100L + idx) }
-        val clips = seed.clips.mapIndexed { idx, c -> c.copy(id = 200L + idx, slotId = 100L + idx) }
+        val clips = seed.clips.mapIndexed { idx, c ->
+            c.copy(id = 200L + idx, slotId = 100L + seed.clipSlotIndices[idx])
+        }
         val report = PostShootGapReportBuilder.build(
             projectId = 7L,
             projectTitle = seed.project.title,
@@ -170,9 +172,11 @@ class PreliminaryEnhancementFixesTest {
             isDemoData = true
         )
         assertTrue(report.isDemoData)
-        assertEquals(5, report.totalSlots)
+        assertEquals(6, report.totalSlots)
         assertEquals(5, report.coveredSlots)
-        assertEquals(100, report.completionPercent)
+        assertEquals(83, report.completionPercent)
+        assertEquals(1, report.missingItems.size)
+        assertTrue(report.missingItems.single().title.contains("插座"))
         assertTrue(report.calibrationNote.contains("本机"))
 
         val otio = OtioProjectExporter.buildOtioJsonString(

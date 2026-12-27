@@ -25,6 +25,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -47,6 +50,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +75,7 @@ import com.cuelens.app.model.SceneTemplate
 import com.cuelens.app.model.TimeCapsuleDraft
 import com.cuelens.app.model.VlmConfig
 import com.cuelens.app.ui.CueTab
+import com.cuelens.app.ui.components.CueTextAction
 import com.cuelens.app.ui.components.CueEmptyState
 import com.cuelens.app.ui.components.CueLineIcons
 import com.cuelens.app.ui.components.CuePrimaryButton
@@ -140,6 +145,7 @@ fun ProjectsScreen(
     onOpenStorageManager: () -> Unit = {},
     onImportSharedShotList: (SharedShotListPlan) -> Unit = {}
 ) {
+    var showProjectTools by rememberSaveable { mutableStateOf(false) }
     var showShotListShareDialog by remember { mutableStateOf(false) }
     val importBundleLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -301,7 +307,8 @@ fun ProjectsScreen(
                     vlmConfig = vlmConfig,
                     onOpenRelay = onOpenRelay,
                     onOpenTelemetry = onOpenTelemetry,
-                    onOpenSettings = onOpenSettings
+                    onOpenSettings = onOpenSettings,
+                    compact = true
                 )
             }
             feedbackMessage?.let { message ->
@@ -325,45 +332,10 @@ fun ProjectsScreen(
                         onOpenGapReport = onOpenGapReport,
                         onOpenAiTransparency = onOpenAiTransparency,
                         onShootGapSlot = onShootGapSlot,
-                        onCalibrateGapHint = onCalibrateGapHint
+                        onCalibrateGapHint = onCalibrateGapHint,
+                        compact = true
                     )
                 }
-            }
-
-            item {
-                TimeCapsuleEntryCard(
-                    capsules = timeCapsules,
-                    onClick = onOpenTimeCapsule
-                )
-            }
-
-            item { DemoEntryCard(onInstallDemo = onInstallDemo, isInstalling = isInstallingDemo) }
-
-            item {
-                ProjectBundleEntryCard(
-                    hasActiveProject = heroProject != null,
-                    message = bundleMessage,
-                    onExport = onExportProjectBundle,
-                    onImport = { importBundleLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
-                    onDismissMessage = onDismissBundleMessage
-                )
-            }
-
-            item { ShootingStatsCard(report = shootingStats) }
-            item {
-                StorageHealthEntryCard(
-                    reclaimableBytes = reclaimableBytes,
-                    orphanCount = orphanCount,
-                    trashCount = trashCount,
-                    onOpen = onOpenStorageManager
-                )
-            }
-            item {
-                ShotListShareEntryCard(
-                    hasActiveProject = heroProject != null,
-                    slotCount = activeSlots.size,
-                    onOpen = { showShotListShareDialog = true }
-                )
             }
 
             item {
@@ -380,6 +352,52 @@ fun ProjectsScreen(
                         }
                     }
                 }
+            }
+
+            item {
+                CueSecondaryButton(
+                    text = if (showProjectTools) "收起项目工具" else "项目工具",
+                    onClick = { showProjectTools = !showProjectTools },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            if (showProjectTools || !bundleMessage.isNullOrBlank()) {
+                item {
+                    TimeCapsuleEntryCard(
+                        capsules = timeCapsules,
+                        onClick = onOpenTimeCapsule
+                    )
+                }
+
+                item { DemoEntryCard(onInstallDemo = onInstallDemo, isInstalling = isInstallingDemo) }
+
+                item {
+                    ProjectBundleEntryCard(
+                        hasActiveProject = heroProject != null,
+                        message = bundleMessage,
+                        onExport = onExportProjectBundle,
+                        onImport = { importBundleLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) },
+                        onDismissMessage = onDismissBundleMessage
+                    )
+                }
+
+                item { ShootingStatsCard(report = shootingStats) }
+                item {
+                    StorageHealthEntryCard(
+                        reclaimableBytes = reclaimableBytes,
+                        orphanCount = orphanCount,
+                        trashCount = trashCount,
+                        onOpen = onOpenStorageManager
+                    )
+                }
+                item {
+                    ShotListShareEntryCard(
+                        hasActiveProject = heroProject != null,
+                        slotCount = activeSlots.size,
+                        onOpen = { showShotListShareDialog = true }
+                    )
+                }
+
             }
 
             item {
@@ -508,8 +526,10 @@ private fun ProjectsTopBar(
     vlmConfig: VlmConfig,
     onOpenRelay: () -> Unit,
     onOpenTelemetry: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    compact: Boolean = false
 ) {
+    var showMenu by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -522,16 +542,49 @@ private fun ProjectsTopBar(
                 lineHeight = CueTypography.displayTitleLine,
                 fontWeight = CueTypography.titleWeight,
                 color = CueColors.InkPrimary,
-                letterSpacing = (-0.5).sp
+                letterSpacing = (-0.5).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = "随拍场记 · 现场导演与轻量剪辑",
                 fontSize = CueTypography.captionSize,
                 lineHeight = CueTypography.captionLine,
-                color = CueColors.InkSecondary
+                color = CueColors.InkSecondary,
+                maxLines = if (compact) 1 else 2,
+                overflow = TextOverflow.Ellipsis
             )
         }
-        Row(
+        if (compact) {
+            Box {
+                IconButton(onClick = { showMenu = true }) {
+                    Icon(Icons.Outlined.MoreVert, contentDescription = "项目更多操作")
+                }
+                DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("拍剪接力") },
+                        onClick = {
+                            showMenu = false
+                            onOpenRelay()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("端云与测试数据") },
+                        onClick = {
+                            showMenu = false
+                            onOpenTelemetry()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (vlmConfig.hasValidKey) "设置 · 云端已连" else "设置 · 离线引擎") },
+                        onClick = {
+                            showMenu = false
+                            onOpenSettings()
+                        }
+                    )
+                }
+            }
+        } else Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -628,10 +681,12 @@ private fun HeroProjectCard(
     onOpenGapReport: () -> Unit = {},
     onOpenAiTransparency: () -> Unit = {},
     onShootGapSlot: (Long) -> Unit = {},
-    onCalibrateGapHint: (com.cuelens.app.model.ShotType, Boolean) -> Unit = { _, _ -> }
+    onCalibrateGapHint: (com.cuelens.app.model.ShotType, Boolean) -> Unit = { _, _ -> },
+    compact: Boolean = false
 ) {
-    val completedSlots = if (isCurrentActive) activeSlots.count { it.isCompleted } else 0
+    val completedSlots = gapReport?.coveredSlots ?: 0
     val totalSlots = if (isCurrentActive) activeSlots.size else 5
+    var showDetails by rememberSaveable(project.id) { mutableStateOf(false) }
     val progress = if (totalSlots > 0) completedSlots.toFloat() / totalSlots else 0f
 
     StudioCard(
@@ -641,7 +696,7 @@ private fun HeroProjectCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
+                .aspectRatio(if (compact) 2.4f else 16f / 9f)
                 .clip(RoundedCornerShape(CueDimens.radiusLg))
         ) {
             VideoThumbnailBox(
@@ -705,7 +760,8 @@ private fun HeroProjectCard(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "镜头进度 $completedSlots/$totalSlots · ${project.lastPlanEngine}",
+                // 任务卡 02：首页与相机 / 清单 / 收工检查同一份统一结果，三态分开显示。
+                text = "镜头进度 $completedSlots/$totalSlots（目标已确认 ${gapReport?.confirmedSlots ?: 0} · 已入剪 ${gapReport?.inEditSlots ?: 0}）· ${project.lastPlanEngine}",
                 fontSize = CueTypography.noteSize,
                 lineHeight = CueTypography.noteLine,
                 color = CueColors.InkSecondary
@@ -727,7 +783,10 @@ private fun HeroProjectCard(
                 icon = Icons.Outlined.Movie
             )
         }
-        if (isCurrentActive) {
+        if (compact && isCurrentActive) {
+            CueTextAction(if (showDetails) "收起创作工具" else "创作工具", onClick = { showDetails = !showDetails })
+        }
+        if (isCurrentActive && (!compact || showDetails)) {
             Spacer(modifier = Modifier.height(10.dp))
             // AI 决策说明入口：透明度面板（片段依据 / 引擎标签 / AI 改编 / 数据流）
             CueTonalButton(
@@ -738,24 +797,44 @@ private fun HeroProjectCard(
                 icon = Icons.Outlined.FactCheck
             )
         }
-        if (isCurrentActive && gapReport != null) {
+        if (compact && isCurrentActive && gapReport != null) {
+            when {
+                gapReport.missingItems.isNotEmpty() ->
+                    CueTextAction("还差 ${gapReport.missingItems.size} 镜 · 查看清单", onClick = onOpenGapReport)
+                gapReport.candidateSlots > 0 ->
+                    CueTextAction("有 ${gapReport.candidateSlots} 个旧素材候选待确认 · 查看清单", onClick = onOpenGapReport)
+                else ->
+                    CueTextAction("无必需缺口 · 可选补拍 / 查看清单", onClick = onOpenGapReport)
+            }
+        }
+        if (!compact && isCurrentActive && gapReport != null) {
             Spacer(modifier = Modifier.height(10.dp))
             val firstGap = gapReport.missingItems.firstOrNull()
             GapReportSummaryCard(
                 report = gapReport,
                 title = "拍后素材缺口报告",
                 openLabel = "查看清单",
-                shootLabel = firstGap?.let { "去补拍「${it.title}」" },
+                shootLabel = when {
+                    firstGap != null -> "去补拍「${firstGap.title}」"
+                    gapReport.candidateSlots > 0 -> "查看待确认候选"
+                    else -> gapReport.optionalRetakeTitle?.let { "可选补拍「$it」" }
+                },
                 usefulLabel = "这条有用",
                 uselessLabel = "没用",
                 onOpenReport = onOpenGapReport,
                 onShootFirstGap = {
-                    gapReport.missingItems.firstOrNull()?.let { onShootGapSlot(it.slotId) }
+                    val targetId = gapReport.missingItems.firstOrNull()?.slotId
+                        ?: if (gapReport.candidateSlots > 0) null else gapReport.optionalRetakeSlotId
+                    if (targetId != null) {
+                        onShootGapSlot(targetId)
+                    } else {
+                        onOpenGapReport()
+                    }
                 },
                 onCalibrateHint = onCalibrateGapHint
             )
         }
-        if (isCurrentActive && activeSlots.isNotEmpty()) {
+        if ((!compact || showDetails) && isCurrentActive && activeSlots.isNotEmpty()) {
             Spacer(modifier = Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CueTonalButton(

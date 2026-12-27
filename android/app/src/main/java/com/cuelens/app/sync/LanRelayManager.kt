@@ -11,12 +11,10 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
-import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
-import java.net.URL
 import java.util.Base64
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -129,7 +127,17 @@ class LanRelayServer(
         pool.execute {
             while (running.get()) {
                 val client = runCatching { serverSocket.accept() }.getOrNull() ?: break
-                pool.execute { handleClient(client) }
+                try {
+                    pool.execute {
+                        try {
+                            handleClient(client)
+                        } catch (_: java.io.IOException) {
+                            // 对端断网或超时，只结束本次连接。
+                        }
+                    }
+                } catch (_: java.util.concurrent.RejectedExecutionException) {
+                    client.close()
+                }
             }
         }
     }
@@ -182,7 +190,7 @@ class LanRelayServer(
                     }
                 }
                 val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
-                if (outFile.exists() && outFile.length() > 0L) {
+                if (remaining == 0L && outFile.length() > 0L) {
                     onClipReceived(meta, outFile, elapsedMs)
                     writeHttpResponse(sock, 200, """{"ok":true,"bytes":${outFile.length()}}""")
                 } else {
@@ -244,47 +252,20 @@ object LanRelayTransport {
         }
         val startNs = System.nanoTime()
         return try {
-            val cleanHost = host.trim()
-            val url = URL("http://$cleanHost:$port/api/relay/clip")
             val totalBytes = file.length()
             val encodedMeta = Base64.getEncoder().encodeToString(meta.toJsonString().toByteArray(Charsets.UTF_8))
-
-            val conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 8_000
-                readTimeout = 30_000
-                doOutput = true
-                setFixedLengthStreamingMode(totalBytes)
-                setRequestProperty("Content-Type", "video/mp4")
-                setRequestProperty("X-CueLens-Meta", encodedMeta)
+            LanHttp.request(host, port, "/api/relay/clip", 30_000, metadata = encodedMeta, length = totalBytes) { out ->
+                FileInputStream(file).use { input -> input.copyTo(out, 64 * 1024) }
             }
-
-            val buf = ByteArray(64 * 1024)
-            FileInputStream(file).use { fis ->
-                conn.outputStream.use { os ->
-                    while (true) {
-                        val n = fis.read(buf)
-                        if (n <= 0) break
-                        os.write(buf, 0, n)
-                    }
-                    os.flush()
-                }
-            }
-
-            val code = conn.responseCode
             val elapsedMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
             val speedMbps = ((totalBytes * 8.0 / 1_000_000.0) / (elapsedMs / 1000.0)).toFloat()
-            if (code in 200..299) {
-                RelayTransferResult(
-                    success = true,
-                    bytesSent = totalBytes,
-                    elapsedMs = elapsedMs,
-                    speedMbps = speedMbps,
-                    message = "局域网传输成功 (${totalBytes / 1024} KB · %.1f Mbps)".format(speedMbps)
-                )
-            } else {
-                RelayTransferResult(false, 0L, elapsedMs, 0f, "对端返回异常 HTTP $code")
-            }
+            RelayTransferResult(
+                success = true,
+                bytesSent = totalBytes,
+                elapsedMs = elapsedMs,
+                speedMbps = speedMbps,
+                message = "局域网传输成功 (${totalBytes / 1024} KB · %.1f Mbps)".format(speedMbps)
+            )
         } catch (e: Exception) {
             RelayTransferResult(false, 0L, 0L, 0f, "传输失败：${e.message ?: "请检查同 Wi-Fi 与端口"}")
         }

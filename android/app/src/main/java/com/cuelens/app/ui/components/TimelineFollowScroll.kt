@@ -32,15 +32,20 @@ object TimelineFollowLogic {
     fun modeFor(isPlaying: Boolean): Mode = if (isPlaying) Mode.KEEP_IN_WINDOW else Mode.KEEP_VISIBLE
 
     /**
-     * 是否允许执行跟随：用户正在拖动时间线 / 拖动标尺，或惯性滑动（fling）尚未结束时暂停跟随。
-     * [isScrollInProgress] 为滚动状态；[isProgrammaticScroll] 用于区分跟随动画自身触发的滚动。
+     * 是否允许执行跟随：用户正在拖动时间线 / 拖动标尺 / 单指按住或双指缩放时间线，或惯性滑动（fling）
+     * 尚未结束时暂停跟随；松手（且惯性结束）或再次播放后自动恢复。
+     * [isScrollInProgress] 为滚动状态；[isProgrammaticScroll] 用于区分跟随动画自身触发的滚动；
+     * [userPointerActive] 为单指按住 / 拖动时间线（含惯性前）；[isPinching] 为双指缩放中。
      */
     fun shouldApplyFollow(
         isUserDragging: Boolean,
         isRulerDragging: Boolean,
         isScrollInProgress: Boolean,
-        isProgrammaticScroll: Boolean
-    ): Boolean = !isUserDragging && !isRulerDragging && (!isScrollInProgress || isProgrammaticScroll)
+        isProgrammaticScroll: Boolean,
+        isPinching: Boolean = false,
+        userPointerActive: Boolean = false
+    ): Boolean = !isUserDragging && !isRulerDragging && !isPinching && !userPointerActive &&
+        (!isScrollInProgress || isProgrammaticScroll)
 
     /** 播放位置 → 内容坐标系横向像素。 */
     fun playheadX(positionMs: Long, totalDurationMs: Long, contentWidthPx: Float): Float {

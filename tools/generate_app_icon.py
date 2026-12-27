@@ -53,10 +53,8 @@ def main() -> None:
 
     # 1) 文档展示图 1024x1024
     doc_icon = master.resize((1024, 1024), Image.Resampling.LANCZOS)
-    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    assets_dir = os.path.join(repo_root, "assets")
-    os.makedirs(assets_dir, exist_ok=True)
-    doc_icon.save(os.path.join(assets_dir, "app_icon.png"))
+    os.makedirs(r"d:\bisai\docs", exist_ok=True)
+    doc_icon.save(r"d:\bisai\docs\app_icon.png")
     print("Saved d:\\bisai\\docs\\app_icon.png (1024x1024)")
 
     # 2) 全套 Android 传统密度 Mipmap（含极细浅灰外框避免白底图标融进浅色桌面）
@@ -76,7 +74,7 @@ def main() -> None:
         "mipmap-xxhdpi": 144,
         "mipmap-xxxhdpi": 192,
     }
-    res_root = os.path.join(repo_root, "android", "app", "src", "main", "res")
+    res_root = r"d:\bisai\android\app\src\main\res"
     for folder, px in densities.items():
         out_dir = os.path.join(res_root, folder)
         os.makedirs(out_dir, exist_ok=True)

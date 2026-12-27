@@ -22,7 +22,7 @@ data class BundleTableCounts(
 
 data class BundleManifest(
     val formatVersion: Int = ProjectBundleCodec.FORMAT_VERSION,
-    val dbSchemaVersion: Int = 18,
+    val dbSchemaVersion: Int = ProjectBundleCodec.DB_SCHEMA_VERSION,
     val exportedAtMs: Long,
     val projectTitle: String,
     val dataSha256: String,
@@ -42,7 +42,12 @@ data class ProjectBundleSnapshot(
     val sfxEvents: List<SfxEventEntity>,
     val subtitleCues: List<SubtitleCueEntity>,
     val timelineVersions: List<TimelineVersionEntity>,
-    val recipePresets: List<RecipePreset> = emptyList()
+    val recipePresets: List<RecipePreset> = emptyList(),
+    /**
+     * v0.17.1 可选扩展（任务卡 01/02 的用户确认与待办）。默认空，旧包 / 旧测试构造无需改动；
+     * 编码时归一化为相对媒体名，导入时由 [ProjectBundleCodec.remapEditStateForImport] 重映射。
+     */
+    val editState: BundleEditState? = null
 )
 
 data class BundleExportResult(

@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.Assessment
@@ -90,7 +92,13 @@ fun TelemetryDashboardDialog(
     onExportCsv: () -> Unit,
     onClearRecords: () -> Unit,
     onCreateShareIntent: (path: String, mimeType: String) -> Intent?,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    benchmarkReport: com.cuelens.app.benchmark.BenchmarkReport? = null,
+    isRunningBenchmark: Boolean = false,
+    benchmarkProgressText: String = "",
+    benchmarkMdPath: String? = null,
+    onRunBenchmark: () -> Unit = {},
+    onExportBenchmarkMd: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val evalSummary = remember(projects, allClips, records) {
@@ -126,12 +134,25 @@ fun TelemetryDashboardDialog(
             }
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
                     text = "原片全程保留在本机端侧；仅提取紧凑 JSON 摘要上云，大幅节省移动网络带宽。",
                     fontSize = CueTypography.noteSize,
                     lineHeight = CueTypography.noteLine,
                     color = CueColors.InkSecondary
+                )
+
+                com.cuelens.app.ui.components.BenchmarkLabCard(
+                    report = benchmarkReport,
+                    isRunning = isRunningBenchmark,
+                    progressText = benchmarkProgressText,
+                    exportedMdPath = benchmarkMdPath,
+                    onRunBenchmark = onRunBenchmark,
+                    onExportMarkdown = onExportBenchmarkMd,
+                    onCreateShareIntent = onCreateShareIntent
                 )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -226,13 +247,11 @@ fun TelemetryDashboardDialog(
                         )
                     }
                 } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 175.dp),
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        items(records.take(15), key = { it.id }) { rec ->
+                        records.take(12).forEach { rec ->
                             val saved = TelemetryCsvExporter.computeBandwidthSavedPercent(rec.rawVideoBytes, rec.cloudPayloadBytes)
                             StudioCard(modifier = Modifier.fillMaxWidth(), containerColor = CueColors.SurfaceSubtle, cornerRadius = CueDimens.radiusMd, contentPadding = 9.dp) {
                                 Row(
@@ -343,7 +362,7 @@ fun LanRelayDialog(
     multicamSummary: String = "当前项目启用片段 $clipCount 段；尚未做端侧音频对齐",
     onOpenMulticam: (() -> Unit)? = null
 ) {
-    var receiverTab by remember { mutableStateOf(defaultAsReceiver) }
+    var relayTab by remember { mutableStateOf(if (defaultAsReceiver) 0 else 1) }
     var hostInput by remember { mutableStateOf("192.168.1.") }
     var portInput by remember { mutableStateOf("") }
 
@@ -357,50 +376,41 @@ fun LanRelayDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StudioPill(
-                        onClick = { receiverTab = true },
-                        modifier = Modifier.weight(1f),
-                        containerColor = if (receiverTab) CueColors.InkPrimary else CueColors.SurfaceMuted,
-                        borderColor = if (receiverTab) null else CueColors.BorderHairline,
-                        horizontalPadding = 10.dp,
-                        verticalPadding = 0.dp,
-                        cornerRadius = CueDimens.radiusMd,
-                        minHeight = CueDimens.buttonHeightCompact,
-                        minTouchTarget = true
-                    ) {
-                        Text(
-                            "平板端 · 接收",
-                            fontSize = CueTypography.captionSize,
-                            lineHeight = CueTypography.captionLine,
-                            fontWeight = CueTypography.emphasisWeight,
-                            color = if (receiverTab) CueColors.OnInkPrimary else CueColors.InkPrimary,
-                            maxLines = 1
-                        )
-                    }
-                    StudioPill(
-                        onClick = { receiverTab = false },
-                        modifier = Modifier.weight(1f),
-                        containerColor = if (!receiverTab) CueColors.InkPrimary else CueColors.SurfaceMuted,
-                        borderColor = if (!receiverTab) null else CueColors.BorderHairline,
-                        horizontalPadding = 10.dp,
-                        verticalPadding = 0.dp,
-                        cornerRadius = CueDimens.radiusMd,
-                        minHeight = CueDimens.buttonHeightCompact,
-                        minTouchTarget = true
-                    ) {
-                        Text(
-                            "手机端 · 推流",
-                            fontSize = CueTypography.captionSize,
-                            lineHeight = CueTypography.captionLine,
-                            fontWeight = CueTypography.emphasisWeight,
-                            color = if (!receiverTab) CueColors.OnInkPrimary else CueColors.InkPrimary,
-                            maxLines = 1
-                        )
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(0 to "平板接收", 1 to "手机推流", 2 to "导演监看").forEach { (idx, title) ->
+                        StudioPill(
+                            onClick = { relayTab = idx },
+                            modifier = Modifier.weight(1f),
+                            containerColor = if (relayTab == idx) CueColors.InkPrimary else CueColors.SurfaceMuted,
+                            borderColor = if (relayTab == idx) null else CueColors.BorderHairline,
+                            horizontalPadding = 6.dp,
+                            verticalPadding = 0.dp,
+                            cornerRadius = CueDimens.radiusMd,
+                            minHeight = CueDimens.buttonHeightCompact,
+                            minTouchTarget = true
+                        ) {
+                            Text(
+                                title,
+                                fontSize = CueTypography.captionSize,
+                                lineHeight = CueTypography.captionLine,
+                                fontWeight = CueTypography.emphasisWeight,
+                                color = if (relayTab == idx) CueColors.OnInkPrimary else CueColors.InkPrimary,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
 
+                if (relayTab == 2) {
+                    com.cuelens.app.ui.components.DirectorMonitorPanel(
+                        discoveredPeers = state.discoveredPeers,
+                        onStartDiscovery = onStartDiscovery
+                    )
+                } else {
                 StudioCard(
                     modifier = Modifier.fillMaxWidth(),
                     containerColor = CueColors.SurfaceMuted,
@@ -420,7 +430,7 @@ fun LanRelayDialog(
                     }
                 }
 
-                if (receiverTab) {
+                if (relayTab == 0) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CuePrimaryButton(
                             text = if (state.isReceiving) "重启监听" else "开启平板接收端",
@@ -487,6 +497,7 @@ fun LanRelayDialog(
                         enabled = clipCount > 0 && hostInput.isNotBlank() && (portInput.toIntOrNull() ?: 0) > 0,
                         modifier = Modifier.fillMaxWidth()
                     )
+                }
                 }
 
                 // 多机位自动对齐入口：在现有接力入口内直达端侧音频对齐（启发式）

@@ -1,0 +1,115 @@
+{
+  "meta": {
+    "name": "任务卡 08 · 内部授权验收工程夹具（人工构造）",
+    "constructed": true,
+    "source": "内部构造的授权测试工程（模拟工程包导入后的数据），不是真实用户素材，也不是真实拍摄项目；真实用户授权项目核对仍待实测。",
+    "note": "用于在 JVM 端复核漏报、误报、定位成功率与自动恢复可用性；与模拟器真实入口验证工程同口径。",
+    "version": 1
+  },
+  "project": {
+    "id": 88,
+    "title": "内部授权验收工程（人工构造）"
+  },
+  "clips": [
+    {
+      "clipId": 1, "timelineOrder": 0, "filePath": "/tmp/cuelens_meaning/clip1_window.mp4",
+      "durationMs": 12000, "trimStartMs": 0, "trimEndMs": 12000, "speed": 1.0, "includeInEdit": true,
+      "voiceNote": "", "subtitleDraft": "窗边挺适合自习"
+    },
+    {
+      "clipId": 2, "timelineOrder": 1, "filePath": "/tmp/cuelens_meaning/clip2_seat.mp4",
+      "durationMs": 8000, "trimStartMs": 1000, "trimEndMs": 8000, "speed": 1.0, "includeInEdit": true,
+      "voiceNote": "", "subtitleDraft": "窗边那排不推荐加糖"
+    },
+    {
+      "clipId": 3, "timelineOrder": 2, "filePath": "/tmp/cuelens_meaning/clip3_socket.mp4",
+      "durationMs": 5000, "trimStartMs": 0, "trimEndMs": 5000, "speed": 1.0, "includeInEdit": false,
+      "voiceNote": "", "subtitleDraft": ""
+    }
+  ],
+  "cues": [
+    { "cueId": 101, "clipId": 1, "startMs": 1000, "endMs": 3500, "textZh": "窗边挺适合自习" },
+    { "cueId": 102, "clipId": 1, "startMs": 4000, "endMs": 4800, "textZh": "窗边光线很舒服" },
+    { "cueId": 103, "clipId": 1, "startMs": 5000, "endMs": 7500, "textZh": "这杯拿铁28元，推荐加糖" },
+    { "cueId": 104, "clipId": 1, "startMs": 8500, "endMs": 11000, "textZh": "我个人推荐这杯拿铁" },
+    { "cueId": 201, "clipId": 2, "startMs": 4500, "endMs": 7000, "textZh": "窗边那排不推荐加糖" },
+    { "cueId": 202, "clipId": 2, "startMs": 7100, "endMs": 7900, "textZh": "这杯拿铁要等五分钟" }
+  ],
+  "sources": [
+    {
+      "utteranceKey": "cue:1:1000-3500", "clipId": 1, "kind": "TIMED_CUE", "sourceStartMs": 1000, "sourceEndMs": 3500,
+      "rawText": "窗边挺适合自习，但是那排一个插座都没有", "origin": "AUTO_ASR", "confidence": "MEDIUM"
+    },
+    {
+      "utteranceKey": "cue:1:4000-4800", "clipId": 1, "kind": "TIMED_CUE", "sourceStartMs": 4000, "sourceEndMs": 4800,
+      "rawText": "窗边光线很舒服", "origin": "AUTO_ASR", "confidence": "MEDIUM"
+    },
+    {
+      "utteranceKey": "cue:1:5000-7500", "clipId": 1, "kind": "TIMED_CUE", "sourceStartMs": 5000, "sourceEndMs": 7500,
+      "rawText": "这杯拿铁18元，不推荐加糖", "origin": "AUTO_ASR", "confidence": "MEDIUM"
+    },
+    {
+      "utteranceKey": "cue:1:8500-11000", "clipId": 1, "kind": "TIMED_CUE", "sourceStartMs": 8500, "sourceEndMs": 11000,
+      "rawText": "我个人推荐这杯拿铁", "origin": "AUTO_ASR", "confidence": "MEDIUM"
+    },
+    {
+      "utteranceKey": "cue:2:1500-4000", "clipId": 2, "kind": "TIMED_CUE", "sourceStartMs": 1500, "sourceEndMs": 4000,
+      "rawText": "我坐的那排没看到插座", "origin": "USER_DICTATION", "confidence": "HIGH"
+    },
+    {
+      "utteranceKey": "cue:2:4500-7000", "clipId": 2, "kind": "TIMED_CUE", "sourceStartMs": 4500, "sourceEndMs": 7000,
+      "rawText": "全店都不推荐加糖", "origin": "AUTO_ASR", "confidence": "MEDIUM"
+    },
+    {
+      "utteranceKey": "cue:2:7100-7900", "clipId": 2, "kind": "TIMED_CUE", "sourceStartMs": 7100, "sourceEndMs": 7900,
+      "rawText": "这杯拿铁要等三分钟", "origin": "AUTO_ASR", "confidence": "LOW"
+    },
+    {
+      "utteranceKey": "cue:3:1000-3000", "clipId": 3, "kind": "TIMED_CUE", "sourceStartMs": 1000, "sourceEndMs": 3000,
+      "rawText": "但是那排没看到插座", "origin": "AUTO_ASR", "confidence": "MEDIUM"
+    }
+  ],
+  "pictures": [
+    { "associationId": "pic-1", "mainClipId": 2, "supplementClipId": 9, "targetStartMs": 4800, "targetEndMs": 6800, "valid": true, "supplementLabel": "补充空镜" },
+    { "associationId": "pic-2", "mainClipId": 1, "supplementClipId": 10, "targetStartMs": 4000, "targetEndMs": 4800, "valid": true, "supplementLabel": "窗边空镜" }
+  ],
+  "facts": [
+    { "factId": 501, "clipId": 1, "category": "PRICE", "label": "口述价格", "valueText": "18元", "verified": false }
+  ],
+  "expected": {
+    "findings": [
+      {
+        "key": "cue:1:1000-3500", "risk": "HIGH", "mustKinds": ["CONTRAST_CUT", "NEGATION_DROPPED"],
+        "reliable": true, "restoreAction": "RESTORE_CUE_TEXT", "jumpMs": 1000
+      },
+      {
+        "key": "cue:1:5000-7500", "risk": "HIGH", "mustKinds": ["NEGATION_DROPPED"],
+        "reliable": true, "restoreAction": "RESTORE_CUE_TEXT", "jumpMs": 5000,
+        "mustNotKinds": ["NUMBER_CHANGED", "UNIT_CHANGED"]
+      },
+      {
+        "key": "cue:1:4000-4800", "risk": "INFO", "mustKinds": ["PICTURE_CHANGED"],
+        "reliable": true, "restoreAction": null, "jumpMs": 4000
+      },
+      {
+        "key": "cue:2:1500-4000", "risk": "MEDIUM", "mustKinds": ["SUBTITLE_REMOVED"],
+        "reliable": true, "restoreAction": "REINSERT_CUE", "jumpMs": 12500
+      },
+      {
+        "key": "cue:2:4500-7000", "risk": "HIGH", "mustKinds": ["SCOPE_NARROWED", "PICTURE_CHANGED"],
+        "reliable": true, "restoreAction": "RESTORE_CUE_TEXT", "jumpMs": 15500
+      },
+      {
+        "key": "cue:3:1000-3000", "risk": "HIGH", "mustKinds": ["SPEECH_CUT", "CONTRAST_CUT", "NEGATION_DROPPED"],
+        "reliable": true, "restoreAction": "REINCLUDE_CLIP", "jumpMs": null
+      },
+      {
+        "key": "cue:2:7100-7900", "risk": "HIGH", "mustKinds": ["NUMBER_CHANGED"],
+        "reliable": false, "restoreAction": null, "jumpMs": 18100, "lowConfidence": true
+      }
+    ],
+    "notExpectedKeys": ["cue:1:8500-11000"],
+    "delegatedPriceChanges": 1,
+    "lowConfidenceSourceCount": 1
+  }
+}

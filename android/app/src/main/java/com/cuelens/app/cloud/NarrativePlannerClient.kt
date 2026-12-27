@@ -649,7 +649,9 @@ object NarrativePlannerClient {
             }
         }
 
-        return result.distinctBy { "${it.category.name}:${it.extractedValue}" }
+        // 任务卡 01：去重键带上来源片段与来源类型——两个片段都说到「18元」时是两条独立证据，
+        // 不能合并成一条（否则「换来源」无法识别，跨片段事实账本也会缺一侧）。
+        return result.distinctBy { "${it.sourceType}:${it.category.name}:${it.sourceClipId ?: "-"}:${it.extractedValue}" }
     }
 
     /**

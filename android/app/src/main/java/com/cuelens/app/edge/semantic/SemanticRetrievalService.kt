@@ -109,7 +109,7 @@ class SemanticRetrievalService(
         var score = 0f
         if (clip.voiceNote.lowercase(Locale.ROOT).contains(q)) score += 0.90f
         if (clip.subtitleDraft.lowercase(Locale.ROOT).contains(q)) score += 0.75f
-        if (clip.visualTags.lowercase(Locale.ROOT).contains(q)) score += 0.80f
+        if (EdgeVisualSemanticEngine.normalizedVisualTags(clip.visualTags).any { it.lowercase(Locale.ROOT).contains(q) }) score += 0.80f
         if (clip.locationHint.lowercase(Locale.ROOT).contains(q)) score += 0.55f
         return score
     }

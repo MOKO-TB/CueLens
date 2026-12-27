@@ -19,6 +19,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesomeMotion
 import androidx.compose.material.icons.outlined.MovieCreation
@@ -33,6 +37,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -44,6 +49,7 @@ import com.cuelens.app.data.ExportReceiptStore
 import com.cuelens.app.data.LocalDataClearAction
 import com.cuelens.app.feedback.AnonymousContextBuilder
 import com.cuelens.app.model.DirectorNote
+import com.cuelens.app.model.ExportAspectRatio
 import com.cuelens.app.model.ExportStatus
 import com.cuelens.app.privacy.PrivacyDataFlowBuilder
 import com.cuelens.app.model.QualityLabel
@@ -51,25 +57,113 @@ import com.cuelens.app.model.ShotType
 import com.cuelens.app.receipt.CreationReceiptRequest
 import com.cuelens.app.receipt.ReceiptToolVersion
 import com.cuelens.app.transparency.AiTransparencyBuilder
+import com.cuelens.app.audioquality.CaptureAudioQualityAction
 import com.cuelens.app.ui.CueTab
 import com.cuelens.app.ui.MainViewModel
+import com.cuelens.app.ui.readCreatorJourneyExtras
+import com.cuelens.app.ui.components.CaptureAudioQualityOverlay
+import com.cuelens.app.ui.onCaptureAudioQualityAction
+import com.cuelens.app.ui.scanSupplementClipForReplacement
+import com.cuelens.app.ui.rescanSupplementClip
+import com.cuelens.app.ui.cancelSupplementScan
+import com.cuelens.app.ui.quoteKeepShortState
+import com.cuelens.app.ui.openQuoteKeepShort
+import com.cuelens.app.ui.closeQuoteKeepShort
+import com.cuelens.app.ui.selectKeepShortQuote
+import com.cuelens.app.ui.setKeepShortTarget
+import com.cuelens.app.ui.setKeepShortManualRange
+import com.cuelens.app.ui.setKeepShortManualRangeConfirmed
+import com.cuelens.app.ui.setKeepShortListenConfirmed
+import com.cuelens.app.ui.generateKeepShortDrafts
+import com.cuelens.app.ui.previewKeepShortDraft
+import com.cuelens.app.ui.stopKeepShortPreview
+import com.cuelens.app.ui.saveKeepShortDraft
+import com.cuelens.app.ui.restoreKeepShortBeforeSave
+import com.cuelens.app.ui.dismissKeepShortMessage
+import com.cuelens.app.ui.changeClipTarget
+import com.cuelens.app.ui.confirmClipTarget
+import com.cuelens.app.ui.openMeaningCheck
+import com.cuelens.app.ui.keepMeaningCurrent
+import com.cuelens.app.ui.authorizeMeaningRewrite
+import com.cuelens.app.ui.acknowledgeMeaningPicture
+import com.cuelens.app.ui.confirmMeaningSource
+import com.cuelens.app.ui.applyMeaningRestore
+import com.cuelens.app.ui.dismissMeaningMessage
+import com.cuelens.app.ui.confirmPendingReuse
+import com.cuelens.app.ui.confirmRemedyUseExisting
+import com.cuelens.app.ui.correctClipProfile
+import com.cuelens.app.ui.deferRemedyGap
+import com.cuelens.app.ui.dismissPendingReuse
+import com.cuelens.app.ui.dismissRemedyFeedback
+import com.cuelens.app.ui.dropRemedyAssertion
+import com.cuelens.app.ui.markRemedyPromptSeen
+import com.cuelens.app.ui.removeClipAssociation
+import com.cuelens.app.ui.resetRemedyDisposition
+import com.cuelens.app.ui.saveRemedyOralNote
+import com.cuelens.app.ui.setRemedyLeftScene
+import com.cuelens.app.ui.shouldPromptRemedy
+import com.cuelens.app.ui.startRemedyShoot
+import com.cuelens.app.animatic.AnimaticMode
+import com.cuelens.app.ui.cancelAnimaticSwap
+import com.cuelens.app.ui.closeAnimaticPreview
+import com.cuelens.app.ui.confirmAnimaticSwap
+import com.cuelens.app.ui.consumeAnimaticReturn
+import com.cuelens.app.ui.dismissAnimaticFeedback
+import com.cuelens.app.ui.generateAnimaticDraft
+import com.cuelens.app.ui.moveAnimaticItem
+import com.cuelens.app.ui.openAnimaticPreview
+import com.cuelens.app.ui.previewAnimaticSwap
+import com.cuelens.app.ui.restoreAnimaticItem
+import com.cuelens.app.ui.selectAnimaticItem
+import com.cuelens.app.ui.setAnimaticBudget
+import com.cuelens.app.ui.setAnimaticMode
+import com.cuelens.app.ui.skipAnimaticItem
+import com.cuelens.app.ui.startAnimaticShoot
+import com.cuelens.app.ui.toggleAnimaticPin
 import com.cuelens.app.ui.components.AnimaticStoryboardDialog
+import com.cuelens.app.ui.screens.AnimaticPreviewDialog
 import com.cuelens.app.ui.components.PrivacyAccessConsentDialog
 import com.cuelens.app.ui.components.PrivacyAccessType
 import com.cuelens.app.ui.components.PrivacyConsentStore
 import com.cuelens.app.ui.components.StudioBottomBar
 import com.cuelens.app.ui.components.StudioNavItem
 import com.cuelens.app.ui.components.StudioNavigationRail
+import androidx.activity.compose.BackHandler
+import com.cuelens.app.ui.screens.QuoteKeepShortDialog
+import com.cuelens.app.ui.screens.QuoteKeepShortDialogActions
+import com.cuelens.app.ui.screens.QuotePictureDialog
+import com.cuelens.app.ui.QuoteInsertStatus
+import com.cuelens.app.ui.analyzeStableRangeOnDemand
+import com.cuelens.app.ui.applyQuoteInsertDraft
+import com.cuelens.app.ui.applyQuoteReshootPictureReplacement
+import com.cuelens.app.ui.applyStableRangeToClip
+import com.cuelens.app.ui.clearQuoteInsertStatus
+import com.cuelens.app.ui.saveStableRangeLock
+import com.cuelens.app.ui.stableRangeRecordFor
+import com.cuelens.app.ui.noteQuoteKept
+import com.cuelens.app.ui.removePictureReplacement
+import com.cuelens.app.ui.reselectPictureReplacement
+import com.cuelens.app.ui.dismissPictureReplacementMessage
+import com.cuelens.app.ui.validatePictureReplacementDraft
+import com.cuelens.app.ui.savePictureReplacementDraft
+import com.cuelens.app.ui.screens.GuidedReshootDialog
+import com.cuelens.app.ui.screens.QuoteReshootReturnDialog
+import com.cuelens.app.ui.screens.LeaveRemedyDialog
 import com.cuelens.app.ui.screens.CameraCueScreen
+import com.cuelens.app.ui.screens.ClipLabelCalibrationDialog
 import com.cuelens.app.ui.screens.AiTransparencyDialog
 import com.cuelens.app.ui.screens.CreationReceiptDialog
+import com.cuelens.app.ui.screens.CreatorJourneyInputs
 import com.cuelens.app.ui.screens.EditStudioActions
+import com.cuelens.app.ui.screens.EditStudioBackLogic
 import com.cuelens.app.ui.screens.EditStudioScreen
+import com.cuelens.app.ui.screens.EditStudioSessionState
 import com.cuelens.app.ui.screens.EditStudioUiState
 import com.cuelens.app.ui.screens.FeedbackPanelDialog
 import com.cuelens.app.ui.screens.LanRelayDialog
 import com.cuelens.app.ui.screens.MulticamAlignDialog
 import com.cuelens.app.ui.screens.ProjectsScreen
+import com.cuelens.app.ui.screens.DemoQuickStartHost
 import com.cuelens.app.ui.screens.PostShootGapReportDialog
 import com.cuelens.app.ui.screens.PrivacyDataManagerDialog
 import com.cuelens.app.ui.screens.RightsReceiptDialog
@@ -223,12 +317,19 @@ private fun CueLensRoot(
     val motionOverlays by vm.activeMotionOverlays.collectAsState()
     val sfxEvents by vm.activeSfxEvents.collectAsState()
     val subtitleCues by vm.activeSubtitleCues.collectAsState()
+    val activePictureReplacements by vm.activePictureReplacements.collectAsState()
+    val activeResolvedPictureReplacements by vm.activeResolvedPictureReplacements.collectAsState()
+    val pictureReplacementMessage by vm.pictureReplacementMessage.collectAsState()
+    val supplementScanStates by vm.supplementScanStates.collectAsState()
+    val meaningCheckReport by vm.activeMeaningCheck.collectAsState()
+    val meaningMessage by vm.meaningMessage.collectAsState()
     val agentToolSteps by vm.agentToolSteps.collectAsState()
     val agentChatMessages by vm.agentChatMessages.collectAsState()
     val otioExportPath by vm.otioExportPath.collectAsState()
     val gapRadar by vm.gapRadarState.collectAsState()
     val liveMetrics by vm.liveMetrics.collectAsState()
     val lastCapturedClipId by vm.lastCapturedClipId.collectAsState()
+    val captureAudioQualityCard by vm.captureAudioQualityCard.collectAsState()
     val lockedSlotId by vm.lockedSlotId.collectAsState()
     val selectedPreviewClipId by vm.selectedPreviewClipId.collectAsState()
     val vlmConfig by vm.vlmConfig.collectAsState()
@@ -245,6 +346,10 @@ private fun CueLensRoot(
     val isTranscribing by vm.isTranscribing.collectAsState()
     val subtitleExportPath by vm.subtitleExportPath.collectAsState()
     val telemetryCsvPath by vm.telemetryCsvPath.collectAsState()
+    val benchmarkReport by vm.benchmarkReport.collectAsState()
+    val isRunningBenchmark by vm.isRunningBenchmark.collectAsState()
+    val benchmarkProgressText by vm.benchmarkProgressText.collectAsState()
+    val benchmarkMdPath by vm.benchmarkMdPath.collectAsState()
     val liveDirectorHint by vm.liveDirectorHint.collectAsState()
     val isAnalyzingLiveScene by vm.isAnalyzingLiveScene.collectAsState()
     val previewRevision by vm.previewRevision.collectAsState()
@@ -262,6 +367,8 @@ private fun CueLensRoot(
     val isDerivingStanceVersions by vm.isDerivingStanceVersions.collectAsState()
     val stanceVersionMessage by vm.stanceVersionMessage.collectAsState()
     val optimizingVersionId by vm.optimizingVersionId.collectAsState()
+    // S03：保留原话做短版（版本面板唯一入口；草稿只在内存，临时保护选择不持久化）
+    val quoteKeepShortState by vm.quoteKeepShortState.collectAsState()
     val postShootGapReport by vm.postShootGapReport.collectAsState()
     val isInstallingDemo by vm.isInstallingDemo.collectAsState()
     val isInstallingCapsuleDemo by vm.isInstallingCapsuleDemo.collectAsState()
@@ -270,14 +377,68 @@ private fun CueLensRoot(
     val feedbackPanel by vm.feedbackPanel.collectAsState()
     val feedbackExportFiles by vm.feedbackExportFiles.collectAsState()
     val feedbackPanelMessage by vm.feedbackPanelMessage.collectAsState()
+    val trialBenchmark by vm.trialBenchmark.collectAsState()
+    val trialBenchmarkExportFiles by vm.trialBenchmarkExportFiles.collectAsState()
+    val trialBenchmarkMessage by vm.trialBenchmarkMessage.collectAsState()
     val aiTransparencyExportFiles by vm.aiTransparencyExportFiles.collectAsState()
     val aiTransparencyMessage by vm.aiTransparencyMessage.collectAsState()
     val creationReceiptExportFiles by vm.creationReceiptExportFiles.collectAsState()
     val creationReceiptMessage by vm.creationReceiptMessage.collectAsState()
+    val prePublishCheckExportFiles by vm.prePublishCheckExportFiles.collectAsState()
+    val prePublishCheckMessage by vm.prePublishCheckMessage.collectAsState()
+    val releasePack by vm.releasePack.collectAsState()
     val canUndoRedaction by vm.canUndoRedaction.collectAsState()
     val activeChapters by vm.activeChapters.collectAsState()
     val storyArcReport by vm.storyArcReport.collectAsState()
     val storyArcLocate by vm.storyArcLocate.collectAsState()
+    val guidedReshoot by vm.guidedReshoot.collectAsState()
+    val quoteReturnDecision by vm.quoteReturnDecision.collectAsState()
+    val isPlacingReshoot by vm.isPlacingReshoot.collectAsState()
+    val isSavingGuidedClip by vm.isSavingGuidedClip.collectAsState()
+    val pendingAutoSuggestions by vm.pendingAutoSuggestions.collectAsState()
+    // 任务卡 02：统一下一镜计划（与相机 / 清单 / 首页 / 收工检查同源）与「明确复用」提示。
+    val shotGoalPlan by vm.shotGoalPlan.collectAsState()
+    val pendingReusePrompt by vm.pendingReusePrompt.collectAsState()
+    // 任务卡 06：收工补救方案（与缺口报告同源，自动复算）与弹窗内反馈；弹窗由用户点「去剪辑」或主动查看触发。
+    val remedyPlan by vm.remedyPlan.collectAsState()
+    val remedyFeedback by vm.remedyFeedback.collectAsState()
+    // 任务卡 09：试看序列（由 remedyPlan 派生）+ 临时会话反馈 + 补拍确认后的返回事件。
+    val animaticPreview by vm.animaticPreview.collectAsState()
+    val animaticFeedback by vm.animaticFeedback.collectAsState()
+    val isGeneratingAnimaticDraft by vm.isGeneratingAnimaticDraft.collectAsState()
+    val animaticReturn by vm.animaticReturn.collectAsState()
+    var calibratingClip by remember { mutableStateOf<ClipEntity?>(null) }
+    var showRemedyDialog by remember(activeProjectId) { mutableStateOf(false) }
+    var showAnimaticPreview by remember(activeProjectId) { mutableStateOf(false) }
+    var quoteSourceId by remember(activeProjectId) { mutableStateOf<Long?>(null) }
+    val quoteSource = activeClips.firstOrNull { it.id == quoteSourceId && currentTab == CueTab.EDIT }
+    // 任务卡 04：从原话找画面 → 确认采用的状态（成功后面板自动关闭，被拒时留在弹窗显示原因）
+    val quoteInsertStatus by vm.quoteInsertStatus.collectAsState()
+    LaunchedEffect(quoteInsertStatus) {
+        if (quoteInsertStatus is QuoteInsertStatus.Applied) {
+            quoteSourceId = null
+        }
+    }
+    // P03：原句补拍返回先核对；只有 READY（同工程 / 素材存在 / 字幕未重生成 / 原区间有效 / 脱敏已核实）才打开预览确认弹窗。
+    val quoteReturnForActive = quoteReturnDecision?.takeIf { it.projectId == activeProjectId }
+    val reshootReview = guidedReshoot?.takeIf {
+        it.candidateId != null && currentTab == CueTab.EDIT &&
+            (it.quote == null || quoteReturnForActive?.isReady == true)
+    }
+    val quoteReturnNotice = quoteReturnForActive?.takeIf {
+        !it.isReady && currentTab == CueTab.EDIT && guidedReshoot?.candidateId == null
+    }
+    // 任务卡 03：精剪会话按项目提升持有（切页 / 打开候选 / 返回剪辑后恢复播放头、选中片段、滚动位置与缩放）；
+    // 相册网格滚动位置同样提升到根作用域，反复切页不丢位置。
+    val editSession = remember(activeProjectId) { EditStudioSessionState() }
+    val albumGridState = rememberLazyGridState()
+    BackHandler(enabled = guidedReshoot != null && currentTab == CueTab.CAMERA) {
+        vm.closeReshoot()
+    }
+    // 剪辑台面板由 EditStudioScreen 内部返回键优先逐层关闭；无面板时返回键从精剪回到项目页（与顶栏「返回项目」一致）
+    BackHandler(enabled = currentTab == CueTab.EDIT) {
+        vm.switchTab(CueTab.PROJECTS)
+    }
     val styleDnaProfile by vm.styleDnaProfile.collectAsState()
     val styleDnaAppliedBanner by vm.styleDnaAppliedBanner.collectAsState()
     val travelogueProgress by vm.travelogueProgress.collectAsState()
@@ -299,6 +460,7 @@ private fun CueLensRoot(
     val brandingConfig by vm.brandingConfig.collectAsState()
     val ambienceType by vm.ambienceType.collectAsState()
     val recipePresets by vm.recipePresets.collectAsState()
+    val referenceStyle by vm.referenceStyle.collectAsState()
     val shootingStats by vm.shootingStats.collectAsState()
     val isGeneratingChapters by vm.isGeneratingChapters.collectAsState()
     val chapterMessage by vm.chapterMessage.collectAsState()
@@ -342,6 +504,18 @@ private fun CueLensRoot(
     var showFeedbackInvite by remember { mutableStateOf(false) }
     var showPrivacyDataManager by remember { mutableStateOf(false) }
     var showTimeCapsule by remember { mutableStateOf(false) }
+
+    // 任务卡 09：从试看序列点缺口去补拍，确认后（预览插入 / 替换 / 确认已有关系 / 仅存素材）自动回到同一位置回看。
+    LaunchedEffect(animaticReturn, activeProjectId) {
+        val event = animaticReturn ?: return@LaunchedEffect
+        if (event.projectId == activeProjectId && animaticPreview != null) {
+            showStoryboard = false
+            showGapReport = false
+            showRemedyDialog = false
+            showAnimaticPreview = true
+        }
+        vm.consumeAnimaticReturn()
+    }
 
     // 时间胶囊：端侧自动聚合（只在本机计算，无 Key 离线可用；随 allClips / 项目列表变化自动重算）
     val demoProjectIds = remember(projects) {
@@ -476,7 +650,9 @@ private fun CueLensRoot(
             .fillMaxSize()
             .background(CueColors.BgCanvas)
     ) {
-        val isTablet = maxWidth >= 600.dp
+        // 任务卡 03：横屏手机（宽度 ≥ 600dp 但高度较矮，例如 914×411dp）继续使用手机布局（剪辑台横屏左右分栏 /
+        // 手机取景 HUD / 手机相册），不再误用平板三栏而把预览和时间线挤没；真正平板高度充足，仍走平板布局。
+        val isTablet = maxWidth >= 600.dp && maxHeight >= 480.dp
         val isWideTablet = maxWidth >= 840.dp
         isTabletModeObserved = isTablet
         val tabContent: @Composable (Modifier) -> Unit = { slotModifier ->
@@ -544,7 +720,20 @@ private fun CueLensRoot(
                         feedbackMessage = feedbackMessage,
                         onDismissFeedback = { vm.dismissFeedbackMessage() },
                         onLiveMetrics = { vm.updateLiveMetrics(it) },
-                        onClipSaved = { path, dur, note, bm -> vm.saveRecordedClip(path, dur, note, bookmarksJson = bm) },
+                        onClipSaved = { ticket, path, dur, note, bm, metrics, stableEvidence, audioExpected ->
+                            vm.saveRecordedClip(
+                                ticket, path, dur, note,
+                                bookmarksJson = bm,
+                                captureMetrics = metrics,
+                                stableEvidence = stableEvidence,
+                                audioExpected = audioExpected
+                            )
+                        },
+                        captureAudioQualityCard = captureAudioQualityCard,
+                        onCaptureAudioQualityAction = { action, clipId ->
+                            vm.onCaptureAudioQualityAction(action, clipId)
+                        },
+                        onBeginCapture = { vm.beginCaptureSession() },
                         onAttachVoiceNote = { cid, note -> vm.attachVoiceNoteToClip(cid, note) },
                         onImportFromGallery = { uris -> vm.importVideosFromGallery(uris, navigateToEdit = false) },
                         onToggleEarphoneHints = { enabled ->
@@ -554,8 +743,38 @@ private fun CueLensRoot(
                             vm.saveConfig(vlmConfig.copy(aiLiveDirectorEnabled = enabled))
                         },
                         onAnalyzeLiveFrame = { b64 -> vm.analyzeLiveCameraFrame(b64) },
-                        onGoProjects = { vm.switchTab(CueTab.PROJECTS) },
-                        onGoEdit = { vm.switchTab(CueTab.EDIT) },
+                        onGoProjects = {
+                            if (guidedReshoot != null) vm.closeReshoot() else vm.switchTab(CueTab.PROJECTS)
+                        },
+                        onGoEdit = {
+                            // 任务卡 06：「去剪辑」由用户主动触发。仅有相机实拍视频（纯导入项目不弹）、
+                            // 有实质缺口或待确认补拍、且当前实质性缺口指纹未提示过时才弹收工检查；
+                            // 同项目同指纹直接进剪辑，缺口变化（完成 / 新增 / 替代出现 / 候选入库）后再提示一次。
+                            val plan = remedyPlan
+                            if (guidedReshoot == null && plan != null && vm.shouldPromptRemedy(plan)) {
+                                vm.dismissRemedyFeedback()
+                                vm.dismissPendingReuse()
+                                vm.markRemedyPromptSeen(plan)
+                                showRemedyDialog = true
+                            } else {
+                                vm.switchTab(CueTab.EDIT)
+                            }
+                        },
+                        reshootTitle = guidedReshoot?.title,
+                        isSavingGuidedClip = isSavingGuidedClip,
+                        reshootStableTargetMs = when (guidedReshoot?.shotType) {
+                            ShotType.WIDE, ShotType.MEDIUM, ShotType.CLOSE_UP -> 3_000L
+                            ShotType.TALKING -> 5_000L
+                            else -> null
+                        },
+                        reshootDetail = guidedReshoot?.let { task ->
+                            // 任务卡 06：补拍详情带上分镜与任务标识（收起时底部仍只显示一条「补拍 · 标题」）。
+                            listOfNotNull(
+                                task.shotType?.label?.substringBefore('/'),
+                                task.guidance.takeIf { it.isNotBlank() },
+                                task.taskId.takeIf { it.isNotBlank() }?.let { "任务标识 $it" }
+                            ).joinToString(" · ")
+                        },
                         onOpenStoryboard = { showStoryboard = true },
                         initialProMode = initialProCameraMode,
                         proModeLaunchNonce = proCameraLaunchNonce,
@@ -563,6 +782,7 @@ private fun CueLensRoot(
                         onToggleVoiceCommand = { enabled ->
                             vm.saveConfig(vlmConfig.copy(voiceCommandEnabled = enabled))
                         },
+                        onApplyColorLut = { lut -> vm.setColorLut(lut) },
                         onRegisterCameraKeyHandler = onRegisterCameraKeyHandler
                     )
 
@@ -581,6 +801,7 @@ private fun CueLensRoot(
                             isDerivingStanceVersions = isDerivingStanceVersions,
                             stanceVersionMessage = stanceVersionMessage,
                             optimizingVersionId = optimizingVersionId,
+                            quoteKeepShortState = quoteKeepShortState,
                             agentToolSteps = agentToolSteps,
                             agentChatMessages = agentChatMessages,
                             otioExportPath = otioExportPath,
@@ -621,6 +842,8 @@ private fun CueLensRoot(
                             batchExport = batchExport,
                             storyArcReport = storyArcReport,
                             storyArcLocate = storyArcLocate,
+                            isReshootReviewOpen = reshootReview != null,
+                            isQuotePictureOpen = quoteSource != null,
                             styleDnaProfile = styleDnaProfile,
                             styleDnaAppliedBanner = styleDnaAppliedBanner,
                             travelogueProgress = travelogueProgress,
@@ -640,7 +863,31 @@ private fun CueLensRoot(
                             historySummaries = historySummaries,
                             brandingConfig = brandingConfig,
                             activeAmbience = ambienceType,
-                            recipePresets = recipePresets
+                            recipePresets = recipePresets,
+                            referenceStyle = referenceStyle,
+                            prePublishCheckExportFiles = prePublishCheckExportFiles,
+                            prePublishCheckMessage = prePublishCheckMessage,
+                            releasePack = releasePack,
+                            pendingAutoSuggestions = pendingAutoSuggestions,
+                            clipProfiles = shotGoalPlan.clipProfiles,
+                            pictureReplacements = activeResolvedPictureReplacements,
+                            pictureReplacementMessage = pictureReplacementMessage,
+                            supplementScans = supplementScanStates,
+                            meaningCheckReport = meaningCheckReport,
+                            meaningMessage = meaningMessage,
+                            pendingReshootTitle = if (activeProjectId != null) vm.pendingReshootConflict(activeProjectId) else null,
+                            // R17：遥测与只读补充证据（待预览补拍待办 / 原话↔补充画面关联），供「创作过程与成果展示」使用
+                            telemetryRecords = telemetryRecords,
+                            journeyExtras = remember(
+                                activeProject?.id,
+                                activeProject?.updatedAt,
+                                activeClips,
+                                factChecks,
+                                subtitleCues,
+                                pictureReplacementMessage,
+                                meaningCheckReport,
+                                exportStatus
+                            ) { vm.readCreatorJourneyExtras(activeProject) }
                         ),
                         actions = EditStudioActions(
                             onSelectPreviewClip = { cid -> vm.selectPreviewClip(cid) },
@@ -687,10 +934,23 @@ private fun CueLensRoot(
                             onRegenerateStanceVersion = { role -> vm.regenerateStanceVersions(role) },
                             onOptimizeVersionWithCloud = { version -> vm.optimizeVersionBasisWithCloud(version) },
                             onRollbackVersionBasis = { version -> vm.rollbackVersionBasisToLocal(version) },
+                            onOpenQuoteKeepShort = { vm.openQuoteKeepShort() },
                             onChangeSharingScope = { sc -> vm.setSharingScope(sc) },
                             onOpenRightsReceipt = { showRightsReceipt = true },
                             onOpenAiTransparency = { showAiTransparency = true },
                             onOpenCreationReceipt = openCreationReceipt,
+                            onExportPrePublishCheck = { report -> vm.exportPrePublishCheck(report) },
+                            onDismissPrePublishCheckMessage = { vm.dismissPrePublishCheckMessage() },
+                            onResetPrePublishCheckOutputs = { vm.resetPrePublishCheckOutputs() },
+                            onUpdateReleaseRequestText = { text -> vm.updateReleaseRequestText(text) },
+                            onParseReleaseRequest = { text -> vm.parseReleaseRequest(text) },
+                            onConfirmReleasePack = { vm.confirmReleasePack() },
+                            onSetReleaseMakeZip = { enabled -> vm.setReleaseMakeZip(enabled) },
+                            onSetReleaseUseCloudCopy = { enabled -> vm.setReleaseUseCloudCopy(enabled) },
+                            onRetryReleaseStep = { kind -> vm.retryReleaseStep(kind) },
+                            onSkipReleaseStep = { kind -> vm.skipReleaseStep(kind) },
+                            onResetReleasePack = { vm.resetReleasePack() },
+                            onDismissReleasePackMessage = { vm.dismissReleasePackMessage() },
                             onToggleFaceExempt = { cid, x, y -> vm.toggleClipFaceExempt(cid, x, y) },
                             onAddManualRedactionRegion = { cid, region -> vm.addManualRedactionRegion(cid, region) },
                             onRemoveManualRedactionRegion = { cid, regionId -> vm.removeManualRedactionRegion(cid, regionId) },
@@ -707,6 +967,7 @@ private fun CueLensRoot(
                             onDismissSensitiveScanMessage = { vm.dismissSensitiveScanMessage() },
                             onUpdateBilingualSubtitle = { cid, zh, en -> vm.updateClipBilingualSubtitle(cid, zh, en) },
                             onUpdateClipSubtitleCues = { cid, cues -> vm.updateSubtitleCuesForClip(cid, cues) },
+                            onStartQuoteReshootFromReading = { line, goal -> vm.startQuoteReshootFromReading(line, goal) },
                             onOpenWordTranscript = { clip ->
                                 transcriptTargetClip = clip
                                 vm.loadWordTranscript(clip)
@@ -716,7 +977,13 @@ private fun CueLensRoot(
                             onUpdateTrim = { cid, s, e -> vm.updateClipTrim(cid, s, e) },
                             onDeleteClip = { cid -> vm.deleteClip(cid) },
                             onUpdateFactCheck = { fact -> vm.updateFactCheck(fact) },
+                            onApplyAutoSuggestion = { cid -> vm.applyPendingAutoSuggestion(cid) },
+                            onDismissAutoSuggestion = { cid -> vm.dismissPendingAutoSuggestion(cid) },
                             onAdjudicateFactCheck = { fact, verdict -> vm.adjudicateFactCheck(fact, verdict) },
+                            onAdjudicateCrossFact = { key, resolution, adoptedValue ->
+                                vm.adjudicateCrossFact(key, resolution, adoptedValue)
+                            },
+                            onResetCrossFactAdjudication = { key -> vm.resetCrossFactAdjudication(key) },
                             onToggleBlurPasserby = { enabled -> vm.setBlurPasserbyFaces(enabled) },
                             onToggleDisclosure = { enabled ->
                                 vm.saveConfig(vlmConfig.copy(aiDisclosureEnabled = enabled))
@@ -736,14 +1003,22 @@ private fun CueLensRoot(
                             onRetryFailedBatchItem = { vm.retryFailedBatchItem() },
                             onRetryUnfinishedBatchItems = { vm.retryUnfinishedBatchItems() },
                             onDismissBatchExport = { vm.dismissBatchExport() },
+                            onRetryGallerySave = { vm.retryGallerySave() },
                             onShareFile = { path, mime -> vm.createFileShareIntent(path, mime) },
                             onCreateMediaIntent = { path, share -> vm.createMediaIntent(path, share) },
                             onOpenLanRelay = { showLanRelay = true },
                             onOpenMulticam = { showMulticam = true },
                             onOpenGapReport = openGapReport,
+                            onMatchQuote = {
+                                vm.clearQuoteInsertStatus()
+                                quoteSourceId = it
+                            },
                             onShootGapSlot = shootGapSlot,
                             onCalibrateGapHint = calibrateGapHint,
                             onCorrectClipLabels = correctClip,
+                            onCorrectClipProfile = { clipId, size, purposes, quality ->
+                                vm.correctClipProfile(clipId, size, purposes, quality)
+                            },
                             onOpenFeedbackPanel = openFeedbackPanel,
                             onGenerateChapters = { vm.generateChapters() },
                             onRefineChapterTitlesWithCloud = { vm.refineChapterTitlesWithCloud() },
@@ -796,12 +1071,41 @@ private fun CueLensRoot(
                             onSelectAmbience = { t -> vm.selectAmbienceBed(t) },
                             onApplyRecipePreset = { p -> vm.applyRecipePreset(p) },
                             onSaveCurrentPreset = { vm.saveCurrentAsRecipePreset() },
+                            onAnalyzeReferenceVideo = { uri, useCloud -> vm.analyzeReferenceVideo(uri, useCloud) },
+                            onUpdateReferenceRecipe = { recipe -> vm.updateReferenceRecipe(recipe) },
+                            onApplyReferenceStyle = { vm.applyReferenceStyleToProject() },
+                            onSaveReferenceStylePreset = { name -> vm.saveReferenceStyleAsPreset(name) },
+                            onDismissReferenceStyleMessage = { vm.dismissReferenceStyleMessage() },
                             onCoverSavedMessage = { msg -> vm.showStudioNotice(msg) },
-                            onGoCamera = { vm.switchTab(CueTab.CAMERA) }
-                        )
+                            onGoCamera = { vm.switchTab(CueTab.CAMERA) },
+                            onRemovePictureReplacement = { associationId -> vm.removePictureReplacement(associationId) },
+                            onReselectPictureReplacement = { associationId ->
+                                val mainClipId = vm.reselectPictureReplacement(associationId)
+                                if (mainClipId != null) {
+                                    vm.clearQuoteInsertStatus()
+                                    quoteSourceId = mainClipId
+                                }
+                            },
+                            onDismissPictureReplacementMessage = { vm.dismissPictureReplacementMessage() },
+                            onScanSupplementClip = { clipId -> vm.scanSupplementClipForReplacement(clipId) },
+                            onRescanSupplementClip = { clipId -> vm.rescanSupplementClip(clipId) },
+                            onCancelSupplementScan = { clipId -> vm.cancelSupplementScan(clipId) },
+                            onOpenMeaningCheck = { vm.openMeaningCheck() },
+                            onKeepMeaningCurrent = { finding -> vm.keepMeaningCurrent(finding) },
+                            onAuthorizeMeaningRewrite = { finding -> vm.authorizeMeaningRewrite(finding) },
+                            onAcknowledgeMeaningPicture = { finding -> vm.acknowledgeMeaningPicture(finding) },
+                            onConfirmMeaningSource = { finding, text -> vm.confirmMeaningSource(finding, text) },
+                            onApplyMeaningRestore = { finding -> vm.applyMeaningRestore(finding) },
+                            onDismissMeaningMessage = { vm.dismissMeaningMessage() },
+                            onGoProjects = { vm.switchTab(CueTab.PROJECTS) },
+                            onGoAlbum = { vm.switchTab(CueTab.ALBUM) }
+                        ),
+                        session = editSession
                     )
 
                     CueTab.ALBUM -> SemanticAlbumScreen(
+                        gridState = albumGridState,
+                        activeProjectId = activeProjectId,
                         allClips = allClips,
                         allSubtitleCues = subtitleCues,
                         isImporting = isImporting,
@@ -814,27 +1118,52 @@ private fun CueLensRoot(
                         onCreateDiaryFromCluster = { cluster -> vm.createVideoDiaryFromCluster(cluster) },
                         onRebuildVisualIndex = { vm.rebuildVisualSemanticIndex() },
                         timeCapsules = timeCapsules,
-                        onOpenTimeCapsule = openTimeCapsule
+                        onOpenTimeCapsule = openTimeCapsule,
+                        factChecks = factChecks,
+                        chapters = activeChapters.chapters,
+                        timelineClips = activeClips,
+                        projectTitle = activeProject?.title ?: "",
+                        soundHighlightEnabled = vlmConfig.soundHighlightEnabled,
+                        stableRecordLookup = { clip -> vm.stableRangeRecordFor(clip) },
+                        onAnalyzeStableRange = { clip -> vm.analyzeStableRangeOnDemand(clip) },
+                        onApplyStableRange = { clip, startMs, endMs, lockManual ->
+                            vm.applyStableRangeToClip(clip.id, startMs, endMs, lockManual)
+                        },
+                        onSaveStableRangeLock = { clip, startMs, endMs ->
+                            vm.saveStableRangeLock(clip.id, startMs, endMs)
+                        }
                     )
                 }
             }
         }
 
+        // 任务卡 03：进入精剪默认收起全局导航（顶栏常显 返回项目 / 转相册 / 展开导航）；离开剪辑页自动恢复
+        val hideGlobalNav = currentTab == CueTab.EDIT && editSession.focusNavCollapsed
         if (isTablet) {
             Row(modifier = Modifier.fillMaxSize()) {
-                if (currentTab != CueTab.CAMERA) {
+                if (currentTab != CueTab.CAMERA && !EditStudioBackLogic.hideTabletRail(currentTab == CueTab.EDIT, hideGlobalNav)) {
                     StudioNavigationRail(
                         items = navItems,
                         selected = currentTab,
                         onSelect = { vm.switchTab(it) }
                     )
                 }
-                tabContent(Modifier.weight(1f).fillMaxHeight())
+                tabContent(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .then(if (currentTab != CueTab.CAMERA && hideGlobalNav) Modifier.navigationBarsPadding() else Modifier)
+                )
             }
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
-                tabContent(Modifier.weight(1f).fillMaxWidth())
-                if (currentTab != CueTab.CAMERA) {
+                tabContent(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .then(if (currentTab != CueTab.CAMERA && hideGlobalNav) Modifier.navigationBarsPadding() else Modifier)
+                )
+                if (currentTab != CueTab.CAMERA && !EditStudioBackLogic.hidePhoneBottomNav(currentTab == CueTab.EDIT, hideGlobalNav)) {
                     StudioBottomBar(
                         items = navItems,
                         selected = currentTab,
@@ -862,6 +1191,39 @@ private fun CueLensRoot(
                 onDismiss = { showTimeCapsule = false }
             )
         }
+
+        // P05 收音质量提示：悬浮在非随拍页底部的非阻塞结果卡（不遮罩、不拦截其他操作；正常/过短不显示）。
+        // 随拍页不挂浮层：避免遮挡取景器、录制键与底部参数台；分析在后台继续，结果保留到进入其他页签/剪辑台再显示。
+        // 试听由卡片内轻量播放器播放原文件；保留 / 重拍 / 跳过 / 按空镜保留只改界面状态，不删片、不增益、不上传。
+        if (currentTab != CueTab.CAMERA) {
+            CaptureAudioQualityOverlay(
+                state = captureAudioQualityCard,
+                onKeep = { req -> vm.onCaptureAudioQualityAction(CaptureAudioQualityAction.KEEP, req.clipId) },
+                onRetake = { req -> vm.onCaptureAudioQualityAction(CaptureAudioQualityAction.RETAKE, req.clipId) },
+                onSkip = { req -> vm.onCaptureAudioQualityAction(CaptureAudioQualityAction.SKIP, req.clipId) },
+                onMarkSilenceIntent = { req ->
+                    vm.onCaptureAudioQualityAction(CaptureAudioQualityAction.MARK_SILENCE_INTENT, req.clipId)
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp)
+                    .padding(bottom = if (isTablet) 16.dp else 76.dp)
+                    .widthIn(max = 560.dp)
+            )
+        }
+
+        // R18 · 90 秒演示体验独立宿主（不改首页 / ProjectsScreen 主入口结构）：
+        // 首次安装演示后自动打开 4 步提示；收起后底部胶囊可重新打开；首页入口由 R10 后续集成人接线。
+        DemoQuickStartHost(
+            vm = vm,
+            onOpenGapReport = { showGapReport = true },
+            onOpenQuotePicture = { clipId ->
+                vm.clearQuoteInsertStatus()
+                quoteSourceId = clipId
+                vm.switchTab(CueTab.EDIT)
+            }
+        )
     }
 
     if (showSettings) {
@@ -908,8 +1270,10 @@ private fun CueLensRoot(
                     LocalDataClearAction.CONSENT_AUDIT -> vm.clearConsentAuditLog()
                     LocalDataClearAction.TELEMETRY -> vm.clearTelemetryRecords()
                     LocalDataClearAction.FEEDBACK_PANEL -> vm.clearFeedbackPanel()
+                    LocalDataClearAction.TRIAL_BENCHMARK -> vm.clearTrialBenchmarkRecords()
                     LocalDataClearAction.STYLE_DNA -> vm.clearStyleDna()
                     LocalDataClearAction.API_KEY -> vm.clearApiKey()
+                    LocalDataClearAction.EXPORT_RECEIPTS -> vm.clearExportReceipts()
                 }
             },
             onWipeAll = { vm.wipeAllLocalData() },
@@ -941,6 +1305,16 @@ private fun CueLensRoot(
             onDeleteComparison = { vm.deleteComparison(it) },
             onExport = { vm.exportFeedbackPanel() },
             onClearAll = { vm.clearFeedbackPanel() },
+            trialSnapshot = trialBenchmark,
+            trialMessage = trialBenchmarkMessage,
+            trialExportFiles = trialBenchmarkExportFiles,
+            onSetTrialRecordingConsent = { vm.setTrialRecordingConsent(it) },
+            onSetTrialMediaSharingConsent = { vm.setTrialMediaSharingConsent(it) },
+            onAddTrialRecord = { vm.addTrialBenchmarkRecord(it) },
+            onDeleteTrialRecord = { vm.deleteTrialBenchmarkRecord(it) },
+            onClearTrialRecords = { vm.clearTrialBenchmarkRecords() },
+            onExportTrial = { vm.exportTrialBenchmark() },
+            onDismissTrialMessage = { vm.dismissTrialBenchmarkMessage() },
             onCreateShareIntent = { path, mime -> vm.createFileShareIntent(path, mime) },
             onDismissMessage = { vm.dismissFeedbackPanelMessage() },
             onDismiss = { showFeedbackPanel = false }
@@ -993,7 +1367,13 @@ private fun CueLensRoot(
             onExportCsv = { vm.exportTelemetryCsv() },
             onClearRecords = { vm.clearTelemetryRecords() },
             onCreateShareIntent = { path, mime -> vm.createFileShareIntent(path, mime) },
-            onDismiss = { showTelemetry = false }
+            onDismiss = { showTelemetry = false },
+            benchmarkReport = benchmarkReport,
+            isRunningBenchmark = isRunningBenchmark,
+            benchmarkProgressText = benchmarkProgressText,
+            benchmarkMdPath = benchmarkMdPath,
+            onRunBenchmark = { vm.runDeviceBenchmark() },
+            onExportBenchmarkMd = { vm.exportBenchmarkMarkdown() }
         )
     }
 
@@ -1050,6 +1430,201 @@ private fun CueLensRoot(
         )
     }
 
+    // S03 · 保留原话做短版弹窗（版本面板唯一入口；复用选句 / 时间窗 / 版本 / 试听组件）
+    val keepShortProject = activeProject
+    if (keepShortProject != null && quoteKeepShortState.isOpen && quoteKeepShortState.projectId == keepShortProject.id) {
+        QuoteKeepShortDialog(
+            project = keepShortProject,
+            clips = activeClips,
+            subtitles = subtitleCues,
+            state = quoteKeepShortState,
+            sensitiveRedactionEnabled = vlmConfig.sensitiveRedactionEnabled,
+            actions = QuoteKeepShortDialogActions(
+                onSelectQuote = { key -> vm.selectKeepShortQuote(key) },
+                onSetTarget = { target -> vm.setKeepShortTarget(target) },
+                onManualRangeChange = { start, end -> vm.setKeepShortManualRange(start, end) },
+                onManualRangeConfirmed = { confirmed -> vm.setKeepShortManualRangeConfirmed(confirmed) },
+                onListenConfirmed = { confirmed -> vm.setKeepShortListenConfirmed(confirmed) },
+                onGenerate = { vm.generateKeepShortDrafts() },
+                onPreview = { kind -> vm.previewKeepShortDraft(kind) },
+                onStopPreview = { vm.stopKeepShortPreview() },
+                onSave = { kind -> vm.saveKeepShortDraft(kind) },
+                onRestoreBeforeSave = { vm.restoreKeepShortBeforeSave() },
+                onDismissMessage = { vm.dismissKeepShortMessage() },
+                onClose = { vm.closeQuoteKeepShort() }
+            )
+        )
+    }
+
+    quoteSource?.let { source ->
+        QuotePictureDialog(
+            project = activeProject,
+            source = source,
+            clips = activeClips,
+            subtitles = subtitleCues,
+            facts = factChecks,
+            chapters = activeChapters.chapters,
+            applyStatus = quoteInsertStatus,
+            onApply = { draft -> vm.applyQuoteInsertDraft(draft) },
+            onKeepQuote = {
+                quoteSourceId = null
+                vm.noteQuoteKept()
+            },
+            onReshoot = { payload ->
+                quoteSourceId = null
+                vm.clearQuoteInsertStatus()
+                vm.startQuoteReshootFromQuote(payload.context, payload.subject)
+            },
+            onClearStatus = { vm.clearQuoteInsertStatus() },
+            onDismiss = {
+                quoteSourceId = null
+                vm.clearQuoteInsertStatus()
+            },
+            stableRecordLookup = { clip -> vm.stableRangeRecordFor(clip) },
+            // 任务卡 07：试放页「只换画面，保留原声」——草稿校验 / 保存（不改时间线）、已有换画面列表与移除 / 返回原画面。
+            existingPictureAssociations = activePictureReplacements,
+            validatePictureReplacement = { draft -> vm.validatePictureReplacementDraft(draft) },
+            onSavePictureReplacement = { draft -> vm.savePictureReplacementDraft(draft) },
+            onRemovePictureReplacement = { associationId -> vm.removePictureReplacement(associationId) },
+            pictureReplacementMessage = pictureReplacementMessage,
+            onDismissPictureReplacementMessage = { vm.dismissPictureReplacementMessage() }
+        )
+    }
+
+    reshootReview?.let { task ->
+        GuidedReshootDialog(
+            task = task,
+            clips = activeClips,
+            isSaving = isPlacingReshoot,
+            onApply = { replace, rangeStartMs, rangeEndMs ->
+                vm.applyReshoot(replace, rangeStartMs, rangeEndMs)
+            },
+            onRetry = vm::retryReshoot,
+            onClose = vm::closeReshoot,
+            onSelectInsertSlot = vm::selectReshootInsertSlot,
+            subtitles = subtitleCues,
+            stableRecordLookup = { clip -> vm.stableRangeRecordFor(clip) },
+            redactionVerified = quoteReturnForActive?.redactionVerified ?: true,
+            // R12：原句试听页的独立「只换画面 · 保留原声」选项（独立回调，不复用 P03 的 replace 布尔值）。
+            existingPictureAssociations = activePictureReplacements,
+            sensitiveRedactionEnabled = vlmConfig.sensitiveRedactionEnabled,
+            aspectRatio = ExportAspectRatio.fromNameSafe(activeProject?.aspectRatio),
+            onApplyPictureReplacement = { sourceStartMs, sourceEndMs ->
+                vm.applyQuoteReshootPictureReplacement(sourceStartMs, sourceEndMs)
+            }
+        )
+    }
+
+    // P03：补拍返回不能可靠恢复（错工程 / 锁定 / 脱敏未核实 / 字幕重新生成 / 原区间失效）时的提示：
+    // 不改时间线、不按相似文字绑定，只提供只读定位原句与保留新拍素材。
+    quoteReturnNotice?.let { decision ->
+        QuoteReshootReturnDialog(
+            decision = decision,
+            onLocate = vm::locateQuoteReturnTarget,
+            onDismiss = vm::dismissQuoteReturnDecision
+        )
+    }
+
+    // 任务卡 06 · 收工前检查 / 补救方案弹窗：由「去剪辑」主动触发，或从首页 / 剪辑台的拍摄清单主动打开。
+    // 关闭（留在当前页）与直接剪辑始终可达；弹窗只读当前项目状态，不联网、不采集定位。
+    val activeRemedyPlan = remedyPlan
+    if (showRemedyDialog && activeRemedyPlan != null) {
+        // 弹窗可见期间缺口若被确认 / 复算变化，同步记为已读指纹，避免关闭后再点「去剪辑」重复弹窗。
+        LaunchedEffect(activeRemedyPlan.projectId, activeRemedyPlan.fingerprint) {
+            vm.markRemedyPromptSeen(activeRemedyPlan)
+        }
+        LeaveRemedyDialog(
+            plan = activeRemedyPlan,
+            feedbackMessage = remedyFeedback,
+            pendingReusePrompt = pendingReusePrompt,
+            onDismiss = {
+                showRemedyDialog = false
+                vm.dismissRemedyFeedback()
+                vm.dismissPendingReuse()
+            },
+            onGoEdit = {
+                showRemedyDialog = false
+                vm.dismissRemedyFeedback()
+                vm.dismissPendingReuse()
+                vm.switchTab(CueTab.EDIT)
+            },
+            onStartShoot = { slotId ->
+                showRemedyDialog = false
+                vm.dismissRemedyFeedback()
+                vm.dismissPendingReuse()
+                vm.startRemedyShoot(slotId)
+            },
+            onUseExisting = { slotId, clipId -> vm.confirmRemedyUseExisting(slotId, clipId) },
+            onDefer = { slotId, action -> vm.deferRemedyGap(slotId, action) },
+            onResetDisposition = { slotId -> vm.resetRemedyDisposition(slotId) },
+            onSaveOralNote = { slotId, text -> vm.saveRemedyOralNote(slotId, text) },
+            onDropAssertion = { slotId, text, factIds -> vm.dropRemedyAssertion(slotId, text, factIds) },
+            onSetLeftScene = { left -> vm.setRemedyLeftScene(left) },
+            onConfirmPendingReuse = {
+                vm.dismissRemedyFeedback()
+                vm.confirmPendingReuse()
+            },
+            onDismissPendingReuse = {
+                vm.dismissPendingReuse()
+                vm.dismissRemedyFeedback()
+            },
+            // 任务卡 09：收工检查入口 → 用已拍素材试看 + 还剩 30 秒该拍什么（复用同一份 remedyPlan，不另算）。
+            onOpenAnimaticPreview = {
+                showRemedyDialog = false
+                vm.dismissRemedyFeedback()
+                vm.dismissPendingReuse()
+                vm.openAnimaticPreview()
+                showAnimaticPreview = true
+            }
+        )
+    }
+
+    // 任务卡 09 · 试看序列弹窗（入口：分镜预演 / 收工检查；补拍确认后自动返回同一位置）。
+    if (showAnimaticPreview && animaticPreview != null) {
+        val activePreview = animaticPreview!!
+        AnimaticPreviewDialog(
+            preview = activePreview,
+            feedbackMessage = animaticFeedback ?: remedyFeedback,
+            pendingReusePrompt = pendingReusePrompt,
+            isGeneratingDraft = isGeneratingAnimaticDraft,
+            onDismiss = {
+                showAnimaticPreview = false
+                vm.closeAnimaticPreview()
+            },
+            onGoEdit = {
+                showAnimaticPreview = false
+                vm.closeAnimaticPreview()
+                vm.switchTab(CueTab.EDIT)
+            },
+            onSetMode = { mode -> vm.setAnimaticMode(mode) },
+            onSetBudget = { seconds -> vm.setAnimaticBudget(seconds) },
+            onTogglePin = { slotId -> vm.toggleAnimaticPin(slotId) },
+            onSelectItem = { slotId -> vm.selectAnimaticItem(slotId) },
+            onSkipItem = { slotId -> vm.skipAnimaticItem(slotId) },
+            onRestoreItem = { slotId -> vm.restoreAnimaticItem(slotId) },
+            onMoveItem = { slotId, delta -> vm.moveAnimaticItem(slotId, delta) },
+            onPickSwap = { slotId, clipId -> vm.previewAnimaticSwap(slotId, clipId) },
+            onCancelSwap = { slotId -> vm.cancelAnimaticSwap(slotId) },
+            onConfirmSwap = { slotId, clipId -> vm.confirmAnimaticSwap(slotId, clipId) },
+            onStartShoot = { slotId ->
+                val item = activePreview.items.firstOrNull { it.slotId == slotId }
+                if (item?.canShoot == true) {
+                    showAnimaticPreview = false
+                    vm.startAnimaticShoot(slotId)
+                }
+            },
+            onGenerateDraft = { vm.generateAnimaticDraft() },
+            onConfirmPendingReuse = {
+                vm.dismissAnimaticFeedback()
+                vm.confirmPendingReuse()
+            },
+            onDismissPendingReuse = {
+                vm.dismissPendingReuse()
+                vm.dismissAnimaticFeedback()
+            }
+        )
+    }
+
     if (showGapReport && postShootGapReport != null) {
         PostShootGapReportDialog(
             report = postShootGapReport!!,
@@ -1059,7 +1634,36 @@ private fun CueLensRoot(
             onDismiss = { showGapReport = false },
             directorNotes = storyArcReport,
             onLocateStoryArcClip = locateClipFromStoryArc,
-            onStartStoryArcReshoot = reshootFromStoryArc
+            onStartStoryArcReshoot = reshootFromStoryArc,
+            clips = activeClips,
+            onConfirmClip = { slotId, clipId, acceptMismatch ->
+                vm.confirmClipTarget(slotId, clipId, acceptMismatch = acceptMismatch)
+            },
+            onChangeClipTarget = { clipId, newSlotId -> vm.changeClipTarget(clipId, newSlotId) },
+            onRemoveClip = { slotId, clipId -> vm.removeClipAssociation(clipId, slotId) },
+            onCalibrateClip = { clip -> calibratingClip = clip },
+            pendingReuseMessage = pendingReusePrompt?.message,
+            onConfirmReuse = { vm.confirmPendingReuse() },
+            onDismissReuse = { vm.dismissPendingReuse() },
+            // 任务卡 06：首页与剪辑台的「查看清单 / 拍摄清单」保留主动查看入口，由此进入收工补救方案。
+            onOpenRemedy = {
+                showGapReport = false
+                vm.dismissRemedyFeedback()
+                vm.dismissPendingReuse()
+                showRemedyDialog = true
+            }
+        )
+    }
+
+    calibratingClip?.let { clip ->
+        ClipLabelCalibrationDialog(
+            clip = clip,
+            profile = shotGoalPlan.clipProfiles[clip.id],
+            onSave = { size, purposes, quality ->
+                vm.correctClipProfile(clip.id, size, purposes, quality)
+                calibratingClip = null
+            },
+            onDismiss = { calibratingClip = null }
         )
     }
 
@@ -1072,7 +1676,15 @@ private fun CueLensRoot(
                 showStoryboard = false
                 vm.openSlotToShoot(slot)
             },
-            onDismiss = { showStoryboard = false }
+            onDismiss = { showStoryboard = false },
+            slotStates = shotGoalPlan.slots,
+            // 任务卡 09：分镜预演入口 → 用已拍素材试看 + 还剩 30 秒该拍什么。
+            onOpenAnimaticPreview = {
+                showStoryboard = false
+                vm.dismissPendingReuse()
+                vm.openAnimaticPreview()
+                showAnimaticPreview = true
+            }
         )
     }
 
@@ -1152,6 +1764,65 @@ private fun CueLensRoot(
         val linkedExport = remember(targetOutputPath, project.id) {
             targetOutputPath?.let { ExportReceiptStore.find(context, it) }
         }
+        // R17：创作过程与成果展示（只读输入；与签名回执分开构建，不改变回执请求 / 签名 / 格式）
+        val journeyExtras = remember(
+            project.id,
+            project.updatedAt,
+            activeClips,
+            factChecks,
+            subtitleCues,
+            pictureReplacementMessage,
+            meaningCheckReport,
+            exportStatus,
+            targetOutputPath
+        ) { vm.readCreatorJourneyExtras(project) }
+        val journeyInput = remember(
+            project,
+            activeClips,
+            factChecks,
+            subtitleCues,
+            telemetryRecords,
+            activeSlots,
+            postShootGapReport,
+            activeTimelineVersions,
+            activeResolvedPictureReplacements,
+            meaningCheckReport,
+            historySummaries,
+            undoCount,
+            redoCount,
+            canUndo,
+            canRedo,
+            canRollbackVersionSwitch,
+            journeyExtras,
+            targetOutputPath,
+            linkedExport,
+            creationReceiptOpenedAtMs
+        ) {
+            CreatorJourneyInputs.build(
+                context = context,
+                project = project,
+                clips = activeClips,
+                cues = subtitleCues,
+                facts = factChecks,
+                telemetry = telemetryRecords,
+                slots = activeSlots,
+                gapReport = postShootGapReport,
+                versions = activeTimelineVersions,
+                pictureReplacements = activeResolvedPictureReplacements,
+                meaningReport = meaningCheckReport,
+                historySummaries = historySummaries,
+                undoCount = undoCount,
+                redoCount = redoCount,
+                canUndo = canUndo,
+                canRedo = canRedo,
+                canRollbackVersionSwitch = canRollbackVersionSwitch,
+                extras = journeyExtras,
+                exportedOutputPath = targetOutputPath,
+                linkedExport = linkedExport,
+                decisionReport = null,
+                nowMs = creationReceiptOpenedAtMs.coerceAtLeast(1L)
+            )
+        }
         val receiptRequest = remember(
             project,
             activeClips,
@@ -1196,7 +1867,19 @@ private fun CueLensRoot(
             onShareFile = { path, mime -> vm.createFileShareIntent(path, mime) },
             onSaveSticker = { bitmap, prefix -> vm.saveCreationReceiptSticker(bitmap, prefix) },
             onDismissMessage = { vm.dismissCreationReceiptMessage() },
-            onDismiss = { showCreationReceipt = false }
+            onDismiss = { showCreationReceipt = false },
+            journeyInput = journeyInput,
+            onJourneyLocate = { locator ->
+                val clipId = locator.clipId
+                if (activeClips.none { it.id == clipId }) {
+                    false
+                } else {
+                    // 复用既有「导演笔记定位」通道：选中片段 + 请求剪辑台按成片全局毫秒定位 + 切到剪辑台
+                    showCreationReceipt = false
+                    vm.requestStoryArcLocate(clipId, locator.globalStartMs ?: 0L)
+                    true
+                }
+            }
         )
     }
 

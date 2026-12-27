@@ -129,7 +129,7 @@ object CloudDataFlowCatalog {
             localFallback = "无 Key：端侧 RMS + 分词生成词级字幕"
         ),
         CloudDataFlowItem(
-            operation = "发布文案包生成",
+            operation = "发布文案包生成（含一句话发布包的可选云端润色）",
             payload = "项目标题、创作意图、最多 5 条口述 / 字幕片段、已核对事实",
             trigger = "导出后点击「生成封面图与防幻觉发布文案」且已配置云端 Key",
             destination = VLM_DEST,
@@ -192,7 +192,7 @@ object CloudDataFlowCatalog {
             localFallback = "未开启时不监听、不传输"
         ),
         CloudDataFlowItem(
-            operation = "原片视频、Media3 合成导出、自动 / 手动 / 敏感信息脱敏",
+            operation = "本地原片剪辑、Media3 合成导出、自动 / 手动 / 敏感信息脱敏",
             payload = "无",
             trigger = "无：剪辑、脱敏、合成与导出全部在本机完成",
             destination = "不离端（应用私有目录 / 系统相册 Movies/CueLens）",
@@ -208,6 +208,24 @@ object CloudDataFlowCatalog {
             status = CloudFlowStatus.NEVER,
             recordedByTelemetry = false,
             localFallback = "可在本面板局部或全部清除"
+        ),
+        CloudDataFlowItem(
+            operation = "参考片风格标签",
+            payload = "最多 3 张参考片 JPEG 关键帧和风格分析提示词",
+            trigger = "用户在参考片风格临摹中启用云端标签并选择视频",
+            destination = VLM_DEST,
+            status = CloudFlowStatus.ON_USER_ACTION_WITH_KEY,
+            recordedByTelemetry = false,
+            localFallback = "无 Key 或未开启时只在本机分析节奏、色彩与转场"
+        ),
+        CloudDataFlowItem(
+            operation = "无线导演监看",
+            payload = "探测时返回设备名，配对后共享低清取景画面、项目名、拍摄状态与遥控指令",
+            trigger = "拍摄者确认开启监看，另一台设备使用四位 PIN 配对",
+            destination = "局域网对端设备（HTTP 明文直连，不经互联网，仅限可信网络）",
+            status = CloudFlowStatus.LAN_ONLY,
+            recordedByTelemetry = false,
+            localFallback = "默认关闭，停止监看、离开取景页或退到后台时断开"
         )
     )
 
@@ -268,7 +286,7 @@ object PrivacyDataFlowBuilder {
                 apiKeyEncrypted ->
                     "API Key 已配置：已通过 Android Keystore（AES-256-GCM）加密保存在应用私有存储（SharedPreferences cuelens_settings，Android 沙箱隔离），设置界面默认遮掩。Key 仅在调用你所配置的接口时作为鉴权头随请求发送，不会写入导出文件或反馈数据。"
                 else ->
-                    "API Key 已配置：当前设备 Keystore 不可用，已降级以明文保存在应用私有存储（SharedPreferences cuelens_settings，仅本应用可读，Android 沙箱隔离）。Key 仅在调用你所配置的接口时作为鉴权头随请求发送，不会写入导出文件或反馈数据。"
+                    "API Key 已配置：当前设备 Keystore 不可用或加密失败，已降级以明文保存在应用私有存储（SharedPreferences cuelens_settings，仅本应用可读，Android 沙箱隔离）。Key 仅在调用你所配置的接口时作为鉴权头随请求发送，不会写入导出文件或反馈数据。"
             }
         )
     }

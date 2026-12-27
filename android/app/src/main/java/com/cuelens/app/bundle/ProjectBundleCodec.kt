@@ -8,8 +8,14 @@ import com.cuelens.app.data.SfxEventEntity
 import com.cuelens.app.data.ShotSlotEntity
 import com.cuelens.app.data.SubtitleCueEntity
 import com.cuelens.app.data.TimelineVersionEntity
+import com.cuelens.app.model.ShotGoalProjectState
 import com.cuelens.app.preset.RecipePreset
 import com.cuelens.app.preset.RecipePresetCodec
+import com.cuelens.app.replace.PictureFitMode
+import com.cuelens.app.replace.PictureReplacementAssociation
+import com.cuelens.app.replace.PictureReplacementEngine
+import com.cuelens.app.reshoot.PendingReshootRecord
+import com.cuelens.app.reshoot.ReshootInsertSlot
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -20,9 +26,13 @@ import java.security.MessageDigest
  */
 object ProjectBundleCodec {
     const val FORMAT_VERSION = 1
+
+    /** 当前 Room schema 版本（v0.17.0 与 v0.17.1 均为 19，未新增迁移）。旧包 manifest 缺省按 18 读取。 */
+    const val DB_SCHEMA_VERSION = 19
     const val MANIFEST_ENTRY = "manifest.json"
     const val DATA_ENTRY = "data.json"
     const val MEDIA_PREFIX = "media/"
+    const val EDIT_STATE_ENTRY = "editStateV1"
 
     /**
      * Zip Slip 路径安全校验：禁止空串、绝对路径、盘符前缀、空字节与 `..` 目录穿越。
@@ -108,6 +118,10 @@ object ProjectBundleCodec {
         if (snapshot.recipePresets.isNotEmpty()) {
             root.put("recipePresets", JSONArray(RecipePresetCodec.encodeList(snapshot.recipePresets)))
         }
+        // v0.17.1 可选扩展键：为空时不写，保持与旧版相同的 JSON 形态；sourceKey / 候选路径归一化为相对媒体名。
+        BundleEditStateCodec.encodeNormalized(snapshot.editState, snapshot.clips)?.let { editState ->
+            root.put(EDIT_STATE_ENTRY, editState)
+        }
         return root.toString()
     }
 
@@ -122,6 +136,7 @@ object ProjectBundleCodec {
         val cues = decodeArray(root.optJSONArray("subtitleCues")) { decodeSubtitle(it) }
         val versions = decodeArray(root.optJSONArray("timelineVersions")) { decodeVersion(it) }
         val presets = root.optJSONArray("recipePresets")?.toString()?.let { RecipePresetCodec.decodeList(it) }.orEmpty()
+        val editState = BundleEditStateCodec.decode(root.optJSONObject(EDIT_STATE_ENTRY))
         return ProjectBundleSnapshot(
             project = project,
             slots = slots,
@@ -131,7 +146,8 @@ object ProjectBundleCodec {
             sfxEvents = sfx,
             subtitleCues = cues,
             timelineVersions = versions,
-            recipePresets = presets
+            recipePresets = presets,
+            editState = editState
         )
     }
 
@@ -198,8 +214,129 @@ object ProjectBundleCodec {
             sfxEvents = remappedSfx,
             subtitleCues = remappedCues,
             timelineVersions = remappedVersions,
-            recipePresets = snapshot.recipePresets
+            recipePresets = snapshot.recipePresets,
+            // editState 的 sourceKey / 候选路径依赖解包后的新媒体绝对路径，导入时由 remapEditStateForImport 单独重映射。
+            editState = null
         )
+    }
+
+    /**
+     * v0.17.1 · 导入时重映射可选扩展段 `editStateV1`：
+     * - `sourceKey`（包内相对媒体名）→ 解包后的新媒体绝对路径；媒体缺失 / 槽位无效的记录安全丢弃；
+     * - 待补拍任务的槽位、锚点片段、候选片段与 `insertSlot` 按新 ID 重映射；候选媒体缺失则整条丢弃。
+     *
+     * @param resolvedPathByRelName 包内相对媒体名 → 解包后新绝对路径（仅包含实际恢复的媒体）
+     */
+    internal fun remapEditStateForImport(
+        editState: BundleEditState?,
+        newProjectId: Long,
+        slotIdMap: Map<Long, Long>,
+        clipIdMap: Map<Long, Long>,
+        resolvedPathByRelName: Map<String, String>
+    ): RemappedBundleEditState? {
+        if (editState == null) return null
+        fun resolveKey(raw: String): String? {
+            val rel = toRelativeMediaName(raw)
+            if (rel.isBlank()) return null
+            return resolvedPathByRelName[rel]?.takeIf { it.isNotBlank() }
+        }
+
+        val goal = editState.shotGoal?.let { state ->
+            val targets = state.targets.mapNotNull { t ->
+                val newSlot = slotIdMap[t.slotId] ?: return@mapNotNull null
+                val newKey = resolveKey(t.sourceKey) ?: return@mapNotNull null
+                t.copy(projectId = newProjectId, sourceKey = newKey, slotId = newSlot)
+            }
+            val purposes = state.purposes.mapNotNull { p ->
+                val newKey = resolveKey(p.sourceKey) ?: return@mapNotNull null
+                p.copy(projectId = newProjectId, sourceKey = newKey)
+            }
+            val dismissed = state.dismissed.mapNotNull { d ->
+                val newSlot = slotIdMap[d.slotId] ?: return@mapNotNull null
+                val newKey = resolveKey(d.sourceKey) ?: return@mapNotNull null
+                d.copy(sourceKey = newKey, slotId = newSlot)
+            }
+            ShotGoalProjectState(targets = targets, purposes = purposes, dismissed = dismissed)
+                .takeIf { targets.isNotEmpty() || purposes.isNotEmpty() || dismissed.isNotEmpty() }
+        }
+
+        val pending = editState.pendingReshoot?.let { p ->
+            val newCandidate = clipIdMap[p.candidateClipId] ?: return@let null
+            val newCandidatePath = resolveKey(p.candidateFilePathRel) ?: return@let null
+            val newInsertSlot = when (val slot = p.insertSlot) {
+                null -> null
+                ReshootInsertSlot.TimelineStart -> ReshootInsertSlot.TimelineStart
+                ReshootInsertSlot.TimelineEnd -> ReshootInsertSlot.TimelineEnd
+                is ReshootInsertSlot.AfterClip -> clipIdMap[slot.clipId]?.let { ReshootInsertSlot.AfterClip(it) }
+            }
+            PendingReshootRecord(
+                projectId = newProjectId,
+                taskId = p.taskId,
+                slotId = p.slotId?.let { slotIdMap[it] },
+                title = p.title,
+                shotType = p.shotType,
+                guidance = p.guidance,
+                previousId = p.previousId?.let { clipIdMap[it] },
+                nextId = p.nextId?.let { clipIdMap[it] },
+                replaceId = p.replaceId?.let { clipIdMap[it] },
+                insertSlot = newInsertSlot,
+                candidateClipId = newCandidate,
+                candidateFilePath = newCandidatePath,
+                createdAtMs = p.createdAtMs,
+                updatedAtMs = p.updatedAtMs,
+                // 任务卡 04：句子定位信息随工程包迁移；字幕 / 片段 id 会重映射，句尾锚点改为「原话片段之后」，
+                // 原句文本与片段定位仍保留；来源片段丢失时安全丢弃该上下文（待补拍任务本身仍保留）。
+                quote = p.quote?.let { q ->
+                    clipIdMap[q.quoteClipId]?.let { newQuoteClipId ->
+                        q.copy(
+                            quoteCueId = null,
+                            quoteClipId = newQuoteClipId,
+                            anchorKind = "AFTER_CLIP",
+                            anchorClipId = newQuoteClipId,
+                            splitSourceMs = null
+                        )
+                    }
+                }
+            )
+        }
+
+        // 任务卡 07：换画面关联随工程包往返；主片 / 补充片段 ID 与媒体路径全部重映射到新工程。
+        // 引用的片段或媒体缺失时不丢弃整条关联：保留并指向重映射后的片段（媒体路径为空 → 解析为失效关联，
+        // 界面显式提示「重选或移除」），避免静默改变用户语义。
+        val pictures = editState.pictureReplacements.mapNotNull { p ->
+            val newMain = clipIdMap[p.mainClipId] ?: return@mapNotNull null
+            val newSupp = clipIdMap[p.supplementClipId] ?: return@mapNotNull null
+            PictureReplacementAssociation(
+                associationId = PictureReplacementEngine.newAssociationId(newProjectId, newMain, p.createdAtMs.takeIf { it > 0L } ?: System.currentTimeMillis()),
+                projectId = newProjectId,
+                mainClipId = newMain,
+                targetStartMs = p.targetStartMs,
+                targetEndMs = p.targetEndMs,
+                supplementClipId = newSupp,
+                sourceStartMs = p.sourceStartMs,
+                sourceEndMs = p.sourceEndMs,
+                fitMode = PictureFitMode.fromCodeSafe(p.fitMode),
+                version = p.version,
+                createdAtMs = p.createdAtMs,
+                updatedAtMs = p.updatedAtMs
+            )
+        }
+
+        // 任务卡 08（v0.19.0 集成）：原句记录随工程包往返，按新 projectId / clipId / utteranceKey 重映射；
+        // 人工确认（保留当前剪法 / 授权改写 / 已核对新画面）绑定源工程剪辑版本，不随包迁移（导入后重新计算）。
+        val meaning = BundleEditStateCodec.remapMeaningState(
+            state = editState.meaningState,
+            newProjectId = newProjectId,
+            clipIdMap = clipIdMap
+        )
+
+        return RemappedBundleEditState(
+            shotGoal = goal,
+            pendingReshoot = pending,
+            pictureReplacements = pictures,
+            meaningState = meaning
+        )
+            .takeIf { it.shotGoal != null || it.pendingReshoot != null || it.pictureReplacements.isNotEmpty() || it.meaningState != null }
     }
 
     fun buildCounts(snapshot: ProjectBundleSnapshot): BundleTableCounts = BundleTableCounts(
@@ -246,6 +383,7 @@ object ProjectBundleCodec {
         put("isDemoData", p.isDemoData)
         put("chaptersJson", p.chaptersJson)
         put("multicamAlignJson", p.multicamAlignJson)
+        put("factLedgerJson", p.factLedgerJson)
     }
 
     private fun decodeProject(o: JSONObject) = ProjectEntity(
@@ -273,7 +411,8 @@ object ProjectBundleCodec {
         subtitleStyle = o.optString("subtitleStyle", "CLASSIC_DARK"),
         isDemoData = o.optBoolean("isDemoData", false),
         chaptersJson = o.optString("chaptersJson", ""),
-        multicamAlignJson = o.optString("multicamAlignJson", "")
+        multicamAlignJson = o.optString("multicamAlignJson", ""),
+        factLedgerJson = o.optString("factLedgerJson", "")
     )
 
     private fun encodeSlot(s: ShotSlotEntity) = JSONObject().apply {

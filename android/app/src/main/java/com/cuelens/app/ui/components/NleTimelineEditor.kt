@@ -5,6 +5,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -19,10 +23,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -35,6 +41,7 @@ import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.ColorLens
@@ -46,6 +53,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.MovieFilter
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.Pause
@@ -55,6 +63,11 @@ import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material.icons.outlined.ZoomOut
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.RangeSlider
@@ -65,14 +78,19 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -81,13 +99,20 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import com.cuelens.app.audio.AudioBeatDetector
 import com.cuelens.app.data.ClipEntity
 import com.cuelens.app.data.MotionOverlayEntity
@@ -104,6 +129,7 @@ import com.cuelens.app.model.ShotType
 import com.cuelens.app.highlight.TimelineSoundHighlight
 import com.cuelens.app.model.StoryChapter
 import com.cuelens.app.ui.theme.CueColors
+import com.cuelens.app.ui.theme.CueDimens
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -132,7 +158,13 @@ data class NleTimelineState(
     /** 自动章节（成片全局时间），非空时在标尺下方显示章节轨并可点击跳转。 */
     val chapters: List<StoryChapter> = emptyList(),
     /** 端侧声音高光打点（成片全局时间，已按总开关过滤）；非空时在章节轨下方显示「声音高光轨」并可点击跳转。 */
-    val soundHighlights: List<TimelineSoundHighlight> = emptyList()
+    val soundHighlights: List<TimelineSoundHighlight> = emptyList(),
+    /** 任务卡 03：由会话持有的缩放倍率（切页 / 列表滚出再回来仍保持）。 */
+    val timelineScale: Float = 1.0f,
+    /** 由会话持有的微调面板名（[NleInspectorTool] 的 name；空为未展开），返回键先关该面板。 */
+    val inspectorToolName: String? = null,
+    /** 首次组合时恢复的横向滚动偏移（像素，仅恢复时读取一次）。 */
+    val initialScrollX: Int = 0
 )
 
 class NleTimelineActions(
@@ -164,7 +196,19 @@ class NleTimelineActions(
     val onDuplicateClip: (clipId: Long) -> Unit = {},
     val onFreezeFrameAt: (clip: ClipEntity, timeMs: Long) -> Unit = { _, _ -> },
     val onAutoBeatSnap: () -> Unit = {},
-    val onResetClipEdits: (clipId: Long) -> Unit = {}
+    val onResetClipEdits: (clipId: Long) -> Unit = {},
+    /** 任务卡 03：缩放倍率 / 微调面板 / 横向滚动偏移的会话持久化回调。 */
+    val onTimelineScaleChange: (Float) -> Unit = {},
+    val onInspectorToolChange: (String?) -> Unit = {},
+    val onHorizontalScrollChange: (Int) -> Unit = {}
+)
+
+/** 双指缩放：锚点 = 手势中点对应的时间(ms) + 该时间在可视区里的横坐标；等新内容宽度完成布局后滚回同一位置。 */
+private data class ZoomAnchorRequest(
+    val anchorTimeMs: Long,
+    val anchorViewportX: Float,
+    val scale: Float,
+    val seq: Int
 )
 
 /**
@@ -229,7 +273,8 @@ fun NleTimelineEditor(
         clips.filter { it.includeInEdit }.sortedBy { it.timelineOrder }
     }
     val segments = remember(includedClips) { buildTimelineSegmentWindows(includedClips) }
-    val safeTotalMs = (segments.lastOrNull()?.globalEndMs ?: totalDurationMs).coerceAtLeast(1000L)
+    // 与预览「整片 X.Xs」共用同一总时长口径：空工程（0 段）显示 00:00.0，不虚构 1 秒下限
+    val safeTotalMs = NleTimelineFormat.sequenceTotalMs(segments.lastOrNull()?.globalEndMs ?: totalDurationMs)
 
     val selectedClip = remember(clips, selectedClipId, activeClipId, includedClips) {
         clips.firstOrNull { it.id == selectedClipId }
@@ -237,13 +282,21 @@ fun NleTimelineEditor(
             ?: includedClips.firstOrNull()
             ?: clips.firstOrNull()
     }
-    var activeTool by remember { mutableStateOf(NleInspectorTool.NONE) }
-    var timelineScale by remember(isExpandedLayout) { mutableFloatStateOf(if (isExpandedLayout) 1.35f else 1.0f) }
+    val onTimelineScaleChange = actions.onTimelineScaleChange
+    val onInspectorToolChange = actions.onInspectorToolChange
+    val onHorizontalScrollChange = actions.onHorizontalScrollChange
+    val timelineScale = NleZoomMath.clampScale(state.timelineScale)
+    val activeTool = NleInspectorTool.entries.firstOrNull { it.name == state.inspectorToolName } ?: NleInspectorTool.NONE
+    val selectTool: (NleInspectorTool) -> Unit = { tool ->
+        onInspectorToolChange(if (tool == NleInspectorTool.NONE) null else tool.name)
+    }
     val density = LocalDensity.current
-    val pxPerSec = (52f * timelineScale).dp
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val pxPerSec = (NleZoomMath.BASE_DP_PER_SECOND * timelineScale).dp
+    val rulerTrackH = 22.dp
     val videoTrackH = if (isExpandedLayout) 64.dp else 48.dp
     val subtitleTrackH = if (isExpandedLayout) 26.dp else 22.dp
-    val audioTrackH = if (isExpandedLayout) 34.dp else 28.dp
+    val audioTrackH = if (isExpandedLayout) 38.dp else 34.dp
     val motionTrackH = if (isExpandedLayout) 24.dp else 20.dp
     val chapterTrackH = if (isExpandedLayout) 20.dp else 18.dp
     val hasChapters = state.chapters.isNotEmpty()
@@ -255,9 +308,11 @@ fun NleTimelineEditor(
             .sortedBy { it.globalStartMs }
     }
     val hasSoundTrack = visibleSoundMarkers.isNotEmpty()
-    val playheadHeight = (if (isExpandedLayout) 174.dp else 148.dp) +
-        (if (hasChapters) chapterTrackH + 5.dp else 0.dp) +
-        (if (hasSoundTrack) soundTrackH + 5.dp else 0.dp)
+    // 播放头贯穿：标尺 + 章节轨 + 音轨 + 视频 / 字幕 / 音频 / 动效轨 + 间距（与 Column 实际高度一致）
+    val trackGap = 5.dp
+    val playheadHeight = rulerTrackH + videoTrackH + subtitleTrackH + audioTrackH + motionTrackH + trackGap * 4 +
+        (if (hasChapters) chapterTrackH + trackGap else 0.dp) +
+        (if (hasSoundTrack) soundTrackH + trackGap else 0.dp)
     // 章节轨：仅显示落在成片时长内的章节；当前播放位置所在章节高亮
     val visibleChapters = remember(state.chapters, safeTotalMs) {
         state.chapters.filter { it.startMs < safeTotalMs && it.endMs > 0L }
@@ -292,156 +347,360 @@ fun NleTimelineEditor(
         span >= 1200L
     }
 
-    StudioCard(cornerRadius = 20.dp, contentPadding = 12.dp) {
-        // 1. 顶部走带与快速工具条（播放/暂停 · 时间码 · 分割 · 撤销 · 画幅比例）
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        // 时间线卡片内宽 = 外宽 - 卡片左右 padding 12dp × 2；与轨道画布、标尺、跟随窗口共用同一可视宽度
+        val viewportWidthDp = (maxWidth - 24.dp).coerceAtLeast(0.dp)
+        val viewportWidthPx = with(density) { viewportWidthDp.toPx() }.roundToInt().coerceAtLeast(1)
+        val computedWidthDp = NleZoomMath.contentWidthDp(viewportWidthDp.value, timelineScale, safeTotalMs).dp
+        val totalWidthPx = with(density) { computedWidthDp.toPx() }.coerceAtLeast(1f)
+        val totalWidthInt = totalWidthPx.roundToInt().coerceAtLeast(1)
+        val followEdgeMarginPx = with(density) { 6.dp.roundToPx() }
+        val hScroll = rememberScrollState(initial = state.initialScrollX)
+        val isUserDragging by hScroll.interactionSource.collectIsDraggedAsState()
+        var isRulerDragging by remember { mutableStateOf(false) }
+        var isProgrammaticScroll by remember { mutableStateOf(false) }
+        var userPointerActive by remember { mutableStateOf(false) }
+        var isPinching by remember { mutableStateOf(false) }
+        var pendingZoomAnchor by remember { mutableStateOf<ZoomAnchorRequest?>(null) }
+        val zoomSeqState = remember { mutableIntStateOf(0) }
+        var showMoreMenu by remember { mutableStateOf(false) }
+
+        val latestTotalWidthPx by rememberUpdatedState(totalWidthPx)
+        val latestComputedWidthPx by rememberUpdatedState(totalWidthPx)
+        val latestSafeTotalMs by rememberUpdatedState(safeTotalMs)
+        val latestTimelineScale by rememberUpdatedState(timelineScale)
+        val latestOnScaleChange by rememberUpdatedState(onTimelineScaleChange)
+
+        fun anchorZoomTo(requestedScale: Float, anchorTimeMs: Long, anchorViewportX: Float) {
+            val next = NleZoomMath.clampScale(requestedScale)
+            if (kotlin.math.abs(next - timelineScale) < 0.001f) return
+            zoomSeqState.intValue += 1
+            pendingZoomAnchor = ZoomAnchorRequest(
+                anchorTimeMs = anchorTimeMs.coerceIn(0L, safeTotalMs.coerceAtLeast(0L)),
+                anchorViewportX = anchorViewportX,
+                scale = next,
+                seq = zoomSeqState.intValue
+            )
+            onTimelineScaleChange(next)
+        }
+
+        // 加减按钮：以当前播放头时间为锚（播放头不在可视区时锚在最近边缘）
+        fun zoomByStep(delta: Float) {
+            val next = NleZoomMath.stepScale(timelineScale, delta)
+            if (kotlin.math.abs(next - timelineScale) < 0.001f) return
+            val playheadX = TimelineFollowLogic.playheadX(globalPosMs, safeTotalMs, totalWidthPx)
+            val viewportX = (playheadX - hScroll.value).coerceIn(0f, viewportWidthPx.toFloat())
+            anchorZoomTo(next, globalPosMs, viewportX)
+        }
+
+        fun resetZoom() {
+            val playheadX = TimelineFollowLogic.playheadX(globalPosMs, safeTotalMs, totalWidthPx)
+            val viewportX = (playheadX - hScroll.value).coerceIn(0f, viewportWidthPx.toFloat())
+            anchorZoomTo(1.0f, globalPosMs, viewportX)
+        }
+
+        fun splitSelectedAtPlayhead() {
+            val target = selectedClip ?: return
+            val seg = selectedSeg ?: return
+            val splitAt = if (activeClipId == target.id &&
+                clipLocalSourceMs in (seg.sourceStartMs + 500L)..(seg.sourceEndMs - 500L)
+            ) {
+                clipLocalSourceMs
+            } else {
+                (seg.sourceStartMs + seg.sourceEndMs) / 2L
+            }
+            onSplitClipAt(target.id, splitAt)
+        }
+
+        // 横向滚动位置写入会话（普通字段，不触发重组），回到剪辑台 / 切页返回后恢复
+        LaunchedEffect(hScroll) {
+            snapshotFlow { hScroll.value }.collect { onHorizontalScrollChange(it) }
+        }
+
+        // 缩放锚点：等新内容宽度完成布局后，把锚点时间滚回同一可视横坐标，避免缩放后视线跳走
+        LaunchedEffect(pendingZoomAnchor, totalWidthPx) {
+            val req = pendingZoomAnchor ?: return@LaunchedEffect
+            val expectedMax = (latestComputedWidthPx.roundToInt() - viewportWidthPx).coerceAtLeast(0)
+            withTimeoutOrNull(400L) {
+                snapshotFlow { hScroll.maxValue }.first { it == expectedMax }
+            }
+            val target = NleZoomMath.anchoredScrollX(
+                anchorTimeMs = req.anchorTimeMs,
+                totalDurationMs = safeTotalMs,
+                newContentWidthPx = latestComputedWidthPx,
+                anchorViewportX = req.anchorViewportX,
+                viewportWidthPx = viewportWidthPx
+            )
+            isProgrammaticScroll = true
+            try {
+                hScroll.scrollTo(target)
+            } finally {
+                isProgrammaticScroll = false
+            }
+            if (pendingZoomAnchor === req) pendingZoomAnchor = null
+        }
+
+        // 播放联动跟随：播放头越出跟随窗口（播放中）或跑出可视区（暂停 / 跳转）时，动画滚动到锚点；
+        // 单指按住 / 拖动时间线或标尺、双指缩放、惯性滑动期间暂停跟随，松手（惯性结束）后自动恢复。
+        LaunchedEffect(
+            hScroll, totalWidthInt, viewportWidthPx, safeTotalMs,
+            isUserDragging, isRulerDragging, isPlaying, isPinching, userPointerActive
         ) {
+            val mode = TimelineFollowLogic.modeFor(isPlaying)
+            snapshotFlow { playheadMsState.longValue }.collect { posMs ->
+                if (!TimelineFollowLogic.shouldApplyFollow(
+                        isUserDragging, isRulerDragging, hScroll.isScrollInProgress, isProgrammaticScroll,
+                        isPinching = isPinching, userPointerActive = userPointerActive
+                    )
+                ) {
+                    return@collect
+                }
+                val playheadX = TimelineFollowLogic.playheadX(posMs, safeTotalMs, totalWidthPx)
+                val target = TimelineFollowLogic.computeFollowScrollTarget(
+                    playheadX = playheadX,
+                    scrollX = hScroll.value,
+                    viewportWidth = viewportWidthPx,
+                    contentWidth = totalWidthInt,
+                    mode = mode,
+                    window = followWindow,
+                    edgeMarginPx = followEdgeMarginPx
+                ) ?: return@collect
+                isProgrammaticScroll = true
+                try {
+                    hScroll.animateScrollTo(target)
+                } finally {
+                    isProgrammaticScroll = false
+                }
+            }
+        }
+
+        StudioCard(cornerRadius = 20.dp, contentPadding = 12.dp) {
+            // 1. 顶部走带与主工具条：播放 · 时间码 · 分割 · 撤销 · 更多 始终一行可触达（热区 ≥ 48dp）；
+            //    次要操作（缩放加减 / 画幅 / 自动卡点）在常规宽度另起一行直接展示，短屏与窄屏收进「更多」菜单。
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(CueDimens.touchTarget)
                         .clip(CircleShape)
-                        .background(CueColors.InkPrimary)
-                        .clickable { onTogglePlayPause() },
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (isPlaying) "暂停播放" else "播放",
+                            onClick = onTogglePlayPause
+                        )
+                        .semantics { contentDescription = if (isPlaying) "暂停播放" else "播放时间线" },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                        contentDescription = if (isPlaying) "暂停" else "播放",
-                        tint = CueColors.OnInkPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Text(
-                    text = "${formatTimecode(globalPosMs)} / ${formatTimecode(safeTotalMs)}",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = CueColors.InkPrimary
-                )
-            }
-
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                // 时间轴缩放 - / +
-                StudioPill(
-                    onClick = { timelineScale = (timelineScale - 0.25f).coerceIn(0.6f, 2.4f) },
-                    containerColor = CueColors.SurfaceMuted,
-                    horizontalPadding = 7.dp,
-                    verticalPadding = 3.dp,
-                    cornerRadius = 8.dp
-                ) {
-                    Text("-", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CueColors.InkPrimary)
-                }
-                StudioPill(
-                    onClick = { timelineScale = (timelineScale + 0.25f).coerceIn(0.6f, 2.4f) },
-                    containerColor = CueColors.SurfaceMuted,
-                    horizontalPadding = 7.dp,
-                    verticalPadding = 3.dp,
-                    cornerRadius = 8.dp
-                ) {
-                    Text("+", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CueColors.InkPrimary)
-                }
-
-                // 画幅比例切换胶囊
-                val nextAspect = remember(aspectRatio) {
-                    val all = ExportAspectRatio.entries
-                    all[(all.indexOf(aspectRatio) + 1) % all.size]
-                }
-                StudioPill(
-                    onClick = { onChangeAspectRatio(nextAspect) },
-                    containerColor = CueColors.AccentBlueSoft,
-                    horizontalPadding = 8.dp,
-                    verticalPadding = 4.dp,
-                    cornerRadius = 8.dp
-                ) {
-                    Text(
-                        text = aspectRatio.displayName,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = CueColors.AccentBlue,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-
-                // 在当前播放头处分割片段
-                StudioPill(
-                    onClick = {
-                        val target = selectedClip ?: return@StudioPill
-                        val seg = selectedSeg ?: return@StudioPill
-                        val splitAt = if (activeClipId == target.id &&
-                            clipLocalSourceMs in (seg.sourceStartMs + 500L)..(seg.sourceEndMs - 500L)
-                        ) {
-                            clipLocalSourceMs
-                        } else {
-                            (seg.sourceStartMs + seg.sourceEndMs) / 2L
-                        }
-                        onSplitClipAt(target.id, splitAt)
-                    },
-                    containerColor = if (canSplitSelected) CueColors.SurfaceMuted else CueColors.SurfaceSubtle,
-                    horizontalPadding = 8.dp,
-                    verticalPadding = 4.dp,
-                    cornerRadius = 8.dp
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(CueColors.InkPrimary),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Icon(
-                            Icons.Outlined.ContentCut,
-                            contentDescription = "分割",
-                            tint = if (canSplitSelected) CueColors.InkPrimary else CueColors.InkMuted,
-                            modifier = Modifier.size(12.dp)
+                            imageVector = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            contentDescription = null,
+                            tint = CueColors.OnInkPrimary,
+                            modifier = Modifier.size(19.dp)
                         )
-                        Spacer(modifier = Modifier.width(3.dp))
+                    }
+                }
+                // 与预览「整片 X.Xs」共用 NleTimelineFormat（同一时长与四舍五入规则）
+                Column(modifier = Modifier.weight(1f).padding(horizontal = 3.dp)) {
+                    if (NleToolbarLayout.twoLineTimecode(viewportWidthDp.value)) {
                         Text(
-                            text = "分割",
+                            text = NleTimelineFormat.formatCompactCurrent(globalPosMs),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = CueColors.InkPrimary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = NleTimelineFormat.formatCompactTotal(safeTotalMs),
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (canSplitSelected) CueColors.InkPrimary else CueColors.InkMuted,
+                            color = CueColors.InkSecondary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    } else {
+                        Text(
+                            text = NleTimelineFormat.formatClockLine(globalPosMs, safeTotalMs),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = CueColors.InkPrimary,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
                 }
-
-                // 一键按 BGM 节拍卡点对齐
-                StudioPill(
-                    onClick = onAutoBeatSnap,
-                    containerColor = CueColors.TintMintSoft,
-                    horizontalPadding = 8.dp,
-                    verticalPadding = 4.dp,
-                    cornerRadius = 8.dp
-                ) {
-                    Text(
-                        text = "自动卡点",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = CueColors.AccentEmerald,
-                        maxLines = 1,
-                        softWrap = false
+                NlePrimaryToolButton(
+                    icon = Icons.Outlined.ContentCut,
+                    label = "分割",
+                    contentDescription = if (canSplitSelected) "在播放头处分割片段" else "分割（当前片段过短或未选中）",
+                    enabled = canSplitSelected,
+                    onClick = { splitSelectedAtPlayhead() }
+                )
+                NlePrimaryToolButton(
+                    icon = Icons.AutoMirrored.Outlined.Undo,
+                    label = "撤销",
+                    contentDescription = if (canUndo) "撤销上一步剪辑" else "撤销（暂无可撤销操作）",
+                    enabled = canUndo,
+                    tint = CueColors.AccentCoral,
+                    onClick = onUndo
+                )
+                Box {
+                    NlePrimaryToolButton(
+                        icon = Icons.Outlined.MoreVert,
+                        label = "更多",
+                        contentDescription = "时间线更多操作：缩放、画幅、自动卡点",
+                        onClick = { showMoreMenu = true }
                     )
-                }
-
-                if (canUndo) {
-                    IconButton(onClick = onUndo, modifier = Modifier.size(28.dp)) {
-                        Icon(
-                            Icons.AutoMirrored.Outlined.Undo,
-                            contentDescription = "撤销",
-                            tint = CueColors.AccentCoral,
-                            modifier = Modifier.size(16.dp)
+                    DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                        Text(
+                            text = "时间线缩放 ${NleZoomMath.zoomPercentLabel(timelineScale)}",
+                            fontSize = 11.sp,
+                            color = CueColors.InkSecondary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                        DropdownMenuItem(
+                            text = { Text(NleZoomMath.zoomActionLabel(-NleZoomMath.STEP)) },
+                            leadingIcon = { Icon(Icons.Outlined.ZoomOut, contentDescription = null) },
+                            enabled = timelineScale > NleZoomMath.MIN_SCALE + 0.001f,
+                            onClick = {
+                                showMoreMenu = false
+                                zoomByStep(-NleZoomMath.STEP)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(NleZoomMath.zoomActionLabel(NleZoomMath.STEP)) },
+                            leadingIcon = { Icon(Icons.Outlined.ZoomIn, contentDescription = null) },
+                            enabled = timelineScale < NleZoomMath.MAX_SCALE - 0.001f,
+                            onClick = {
+                                showMoreMenu = false
+                                zoomByStep(NleZoomMath.STEP)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("重置缩放（100%）") },
+                            leadingIcon = { Icon(Icons.Outlined.RestartAlt, contentDescription = null) },
+                            enabled = kotlin.math.abs(timelineScale - 1f) > 0.001f,
+                            onClick = {
+                                showMoreMenu = false
+                                resetZoom()
+                            }
+                        )
+                        HorizontalDivider()
+                        val nextAspectInMenu = remember(aspectRatio) {
+                            val all = ExportAspectRatio.entries
+                            all[(all.indexOf(aspectRatio) + 1) % all.size]
+                        }
+                        DropdownMenuItem(
+                            text = { Text("画幅：${aspectRatio.displayName} → ${nextAspectInMenu.displayName}") },
+                            leadingIcon = { Icon(Icons.Outlined.AspectRatio, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                onChangeAspectRatio(nextAspectInMenu)
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("自动卡点对齐节拍") },
+                            leadingIcon = { Icon(Icons.Outlined.GraphicEq, contentDescription = null) },
+                            onClick = {
+                                showMoreMenu = false
+                                onAutoBeatSnap()
+                            }
                         )
                     }
                 }
             }
-        }
+            val compactToolbar = NleToolbarLayout.compact(viewportWidthDp.value, screenHeightDp.toFloat())
+            if (NleToolbarLayout.showSecondaryRow(compactToolbar)) {
+                Spacer(Modifier.height(4.dp))
+                val nextAspect = remember(aspectRatio) {
+                    val all = ExportAspectRatio.entries
+                    all[(all.indexOf(aspectRatio) + 1) % all.size]
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StudioPill(
+                        onClick = { zoomByStep(-NleZoomMath.STEP) },
+                        containerColor = CueColors.SurfaceMuted,
+                        horizontalPadding = 8.dp,
+                        verticalPadding = 4.dp,
+                        cornerRadius = 8.dp,
+                        minTouchTarget = true,
+                        enabled = timelineScale > NleZoomMath.MIN_SCALE + 0.001f
+                    ) {
+                        Icon(Icons.Outlined.ZoomOut, contentDescription = null, tint = CueColors.InkPrimary, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("缩小", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CueColors.InkPrimary, maxLines = 1, softWrap = false)
+                    }
+                    StudioPill(
+                        onClick = { zoomByStep(NleZoomMath.STEP) },
+                        containerColor = CueColors.SurfaceMuted,
+                        horizontalPadding = 8.dp,
+                        verticalPadding = 4.dp,
+                        cornerRadius = 8.dp,
+                        minTouchTarget = true,
+                        enabled = timelineScale < NleZoomMath.MAX_SCALE - 0.001f
+                    ) {
+                        Icon(Icons.Outlined.ZoomIn, contentDescription = null, tint = CueColors.InkPrimary, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("放大", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = CueColors.InkPrimary, maxLines = 1, softWrap = false)
+                    }
+                    Text(
+                        text = NleZoomMath.zoomPercentLabel(timelineScale),
+                        fontSize = 10.sp,
+                        color = CueColors.InkSecondary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                    StudioPill(
+                        onClick = { onChangeAspectRatio(nextAspect) },
+                        containerColor = CueColors.AccentBlueSoft,
+                        horizontalPadding = 8.dp,
+                        verticalPadding = 4.dp,
+                        cornerRadius = 8.dp,
+                        minTouchTarget = true
+                    ) {
+                        Text(
+                            text = aspectRatio.displayName,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CueColors.AccentBlue,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    StudioPill(
+                        onClick = onAutoBeatSnap,
+                        containerColor = CueColors.TintMintSoft,
+                        horizontalPadding = 8.dp,
+                        verticalPadding = 4.dp,
+                        cornerRadius = 8.dp,
+                        minTouchTarget = true
+                    ) {
+                        Text(
+                            text = "自动卡点",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CueColors.AccentEmerald,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
 
-        Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
         if (segments.isEmpty()) {
             Box(
@@ -459,70 +718,80 @@ fun NleTimelineEditor(
                 )
             }
         } else {
-            // 2. 多轨可横向滚动时间轴画布（含标尺、主视频轨、字幕轨、音频波形+鼓点轨、动效轨 + 居中/拖拽播放头）
-            val hScroll = rememberScrollState()
-            val isUserDragging by hScroll.interactionSource.collectIsDraggedAsState()
-            var isRulerDragging by remember { mutableStateOf(false) }
-            var isProgrammaticScroll by remember { mutableStateOf(false) }
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val minWidthDp = maxWidth
-                val computedWidthDp = maxOf(minWidthDp, pxPerSec * (safeTotalMs / 1000f))
-                val totalWidthPx = with(density) { computedWidthDp.toPx() }.coerceAtLeast(1f)
-                val totalWidthInt = totalWidthPx.roundToInt().coerceAtLeast(1)
-                val viewportWidthPx = with(density) { maxWidth.toPx() }.roundToInt().coerceAtLeast(1)
-                val followEdgeMarginPx = with(density) { 6.dp.roundToPx() }
-
-                // 播放联动跟随：播放头越出跟随窗口（播放中）或跑出可视区（暂停 / 跳转）时，动画滚动到锚点；
-                // 用户拖动时间线或标尺、惯性滑动期间暂停跟随，松开或再次播放后自动恢复。
-                LaunchedEffect(
-                    hScroll, totalWidthInt, viewportWidthPx, safeTotalMs,
-                    isUserDragging, isRulerDragging, isPlaying
-                ) {
-                    val mode = TimelineFollowLogic.modeFor(isPlaying)
-                    snapshotFlow { playheadMsState.longValue }.collect { posMs ->
-                        if (!TimelineFollowLogic.shouldApplyFollow(
-                                isUserDragging, isRulerDragging, hScroll.isScrollInProgress, isProgrammaticScroll)
-                        ) {
-                            return@collect
-                        }
-                        val playheadX = TimelineFollowLogic.playheadX(posMs, safeTotalMs, totalWidthPx)
-                        val target = TimelineFollowLogic.computeFollowScrollTarget(
-                            playheadX = playheadX,
-                            scrollX = hScroll.value,
-                            viewportWidth = viewportWidthPx,
-                            contentWidth = totalWidthInt,
-                            mode = mode,
-                            window = followWindow,
-                            edgeMarginPx = followEdgeMarginPx
-                        ) ?: return@collect
-                        isProgrammaticScroll = true
-                        try {
-                            hScroll.animateScrollTo(target)
-                        } finally {
-                            isProgrammaticScroll = false
+            // 2. 多轨可横向滚动时间轴画布（含标尺、主视频轨、字幕轨、音频波形+鼓点轨、动效轨 + 实时播放头）
+            //    轨道容器自身处理双指缩放（以手指中点对应时间为锚），单指横向拖动交给 horizontalScroll，
+            //    纵向拖动不被消费、交给外层列表滚动；两者按方向锁定互不抢占。
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(safeTotalMs) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            userPointerActive = true
+                            var pinching = false
+                            var anchorTimeMs = 0L
+                            var anchorViewportX = 0f
+                            var gestureScale = latestTimelineScale
+                            try {
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount >= 2) {
+                                        val zoomChange = event.calculateZoom()
+                                        val centroid = event.calculateCentroid(useCurrent = true)
+                                        if (!pinching) {
+                                            pinching = true
+                                            isPinching = true
+                                            gestureScale = latestTimelineScale
+                                            anchorViewportX = centroid.x
+                                            anchorTimeMs = NleZoomMath.timeAtViewportX(
+                                                viewportX = centroid.x,
+                                                scrollX = hScroll.value,
+                                                contentWidthPx = latestTotalWidthPx,
+                                                totalDurationMs = latestSafeTotalMs
+                                            )
+                                        } else {
+                                            anchorViewportX = centroid.x
+                                        }
+                                        if (zoomChange.isFinite() && zoomChange != 1f) {
+                                            val nextScale = NleZoomMath.pinchScale(gestureScale, zoomChange)
+                                            if (nextScale != gestureScale) {
+                                                gestureScale = nextScale
+                                                zoomSeqState.intValue += 1
+                                                pendingZoomAnchor = ZoomAnchorRequest(
+                                                    anchorTimeMs = anchorTimeMs,
+                                                    anchorViewportX = anchorViewportX,
+                                                    scale = nextScale,
+                                                    seq = zoomSeqState.intValue
+                                                )
+                                                latestOnScaleChange(nextScale)
+                                            }
+                                            event.changes.forEach { if (it.pressed) it.consume() }
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            } finally {
+                                userPointerActive = false
+                                isPinching = false
+                            }
                         }
                     }
-                }
-
+                    .horizontalScroll(hScroll)
+            ) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(hScroll)
+                        .width(computedWidthDp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(CueColors.SurfaceSubtle)
+                        .border(1.dp, CueColors.BorderHairline, RoundedCornerShape(14.dp))
+                        .padding(vertical = 8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .width(computedWidthDp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(CueColors.SurfaceSubtle)
-                            .border(1.dp, CueColors.BorderHairline, RoundedCornerShape(14.dp))
-                            .padding(vertical = 8.dp)
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            // A. 可点击/拖拽的刻度标尺
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            // A. 可点击/拖拽的刻度标尺（标签与末端总时长由 NleTimelineFormat 统一生成，与预览同一舍入规则）
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(20.dp)
+                                    .height(rulerTrackH)
                                     .pointerInput(safeTotalMs, totalWidthPx) {
                                         detectTapGestures { pos ->
                                             val targetMs = ((pos.x / totalWidthPx).coerceIn(0f, 1f) * safeTotalMs).toLong()
@@ -542,26 +811,36 @@ fun NleTimelineEditor(
                                     }
                             ) {
                                 Canvas(modifier = Modifier.fillMaxSize()) {
-                                    val secCount = (safeTotalMs / 1000L).toInt().coerceAtLeast(1)
+                                    val total = safeTotalMs.toFloat().coerceAtLeast(1f)
+                                    val secCount = NleTimelineFormat.wholeSecondTickCount(safeTotalMs)
                                     for (s in 0..secCount) {
-                                        val x = (s * 1000f / safeTotalMs.toFloat()) * size.width
+                                        val x = (s * 1000f / total) * size.width
                                         val major = s % 2 == 0
                                         drawLine(
                                             color = Color(0xFF9CA3AF),
-                                            start = Offset(x, if (major) 4f else 10f),
+                                            start = Offset(x, if (major) 5f else 11f),
                                             end = Offset(x, size.height),
                                             strokeWidth = if (major) 2f else 1f
                                         )
                                     }
                                 }
-                                val secCount = (safeTotalMs / 1000L).toInt().coerceAtLeast(1)
-                                for (s in 0..secCount step 2) {
-                                    val xDp = computedWidthDp * (s * 1000f / safeTotalMs.toFloat())
+                                val ticks = remember(safeTotalMs, computedWidthDp, pxPerSec) {
+                                    NleTimelineFormat.rulerTicks(safeTotalMs, pxPerSec.value)
+                                }
+                                ticks.forEach { tick ->
+                                    val xDp = if (tick.isEnd) {
+                                        (computedWidthDp - 40.dp).coerceAtLeast(0.dp)
+                                    } else {
+                                        computedWidthDp * tick.fraction + 2.dp
+                                    }
                                     Text(
-                                        text = "${s}s",
+                                        text = tick.label,
                                         fontSize = 8.sp,
-                                        color = CueColors.InkMuted,
-                                        modifier = Modifier.offset(x = xDp + 2.dp)
+                                        fontWeight = if (tick.isEnd) FontWeight.Bold else FontWeight.Normal,
+                                        color = if (tick.isEnd) CueColors.InkSecondary else CueColors.InkMuted,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.offset(x = xDp)
                                     )
                                 }
                             }
@@ -666,6 +945,9 @@ fun NleTimelineEditor(
                                     val widthDp: Dp = computedWidthDp * (seg.playbackDurationMs.toFloat() / safeTotalMs.toFloat())
                                     val isSelected = seg.clip.id == selectedClip?.id
                                     val isActive = idx == activeSegIndex
+                                    // 只有选中片段才突出描边（2dp 主题蓝）；正在播放但未选中仅保留细描边，不再整屏红框
+                                    val videoEmphasis = NleTrackPresentation.emphasis(isSelected, isActive)
+                                    val prominentOutline = NleTrackPresentation.usesProminentOutline(NleLane.VIDEO, videoEmphasis)
                                     val tr = ClipTransition.fromNameSafe(seg.clip.transitionType)
                                     val bookmarks = remember(seg.clip.bookmarksJson) {
                                         AudioBeatDetector.decodeLongListJson(seg.clip.bookmarksJson)
@@ -679,12 +961,8 @@ fun NleTimelineEditor(
                                             .clip(RoundedCornerShape(8.dp))
                                             .background(CueColors.CardSurface)
                                             .border(
-                                                width = if (isSelected) 2.dp else if (isActive) 1.5.dp else 1.dp,
-                                                color = when {
-                                                    isSelected -> CueColors.AccentBlue
-                                                    isActive -> CueColors.AccentCoral
-                                                    else -> CueColors.BorderHairline
-                                                },
+                                                width = if (prominentOutline) 2.dp else 1.dp,
+                                                color = if (prominentOutline) CueColors.AccentBlue else CueColors.BorderHairline,
                                                 shape = RoundedCornerShape(8.dp)
                                             )
                                             .clickable {
@@ -725,7 +1003,7 @@ fun NleTimelineEditor(
                                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
                                             Text(
-                                                text = String.format(Locale.US, "%.1fs", seg.playbackDurationMs / 1000f),
+                                                text = NleTimelineFormat.formatSeconds(seg.playbackDurationMs),
                                                 fontSize = 8.sp,
                                                 color = Color.White,
                                                 fontWeight = FontWeight.Bold
@@ -805,44 +1083,90 @@ fun NleTimelineEditor(
                                 }
                             }
 
-                            // C. 轨道 2：双语字幕轨（当前播放片段高亮）
-                            Row(
+                            // C. 轨道 2：双语字幕轨（仅选中片段浅底强调，不描边；空字幕格给「+ 字幕」轻量入口）
+                            val subtitleCells = segments.map { seg ->
+                                val cues = subtitleCues.filter { it.clipId == seg.clip.id }
+                                val previewText = cues.firstOrNull()?.textZh?.ifBlank { cues.firstOrNull()?.textEn.orEmpty() }
+                                    ?: seg.clip.subtitleDraft.ifBlank { seg.clip.voiceNote }
+                                SubtitleLaneCell(seg = seg, cueCount = cues.size, previewText = previewText)
+                            }
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(subtitleTrackH)
                             ) {
-                                segments.forEachIndexed { idx, seg ->
-                                    val widthDp = computedWidthDp * (seg.playbackDurationMs.toFloat() / safeTotalMs.toFloat())
-                                    val cues = subtitleCues.filter { it.clipId == seg.clip.id }
-                                    val previewText = cues.firstOrNull()?.textZh?.ifBlank { cues.firstOrNull()?.textEn.orEmpty() }
-                                        ?: seg.clip.subtitleDraft.ifBlank { seg.clip.voiceNote }
-                                    Box(
-                                        modifier = Modifier
-                                            .width(widthDp.coerceAtLeast(28.dp))
-                                            .fillMaxHeight()
-                                            .padding(horizontal = 1.dp)
-                                            .clip(RoundedCornerShape(5.dp))
-                                            .background(if (previewText.isNotBlank()) CueColors.AccentBlueSoft else CueColors.SurfaceMuted)
-                                            .nleActiveCellHighlight(idx == activeSegIndex, RoundedCornerShape(5.dp))
-                                            .clickable {
-                                                onSelectClip(seg.clip.id)
-                                                onEditSubtitle(seg.clip)
-                                            }
-                                            .padding(horizontal = 4.dp),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        Text(
-                                            text = if (cues.size > 1) "${cues.size}句 · $previewText" else previewText.ifBlank { "无字幕" },
-                                            fontSize = 8.sp,
-                                            color = if (previewText.isNotBlank()) CueColors.AccentBlue else CueColors.InkMuted,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .fillMaxHeight()
+                                ) {
+                                    subtitleCells.forEachIndexed { idx, cell ->
+                                        val seg = cell.seg
+                                        val widthDp = computedWidthDp * (seg.playbackDurationMs.toFloat() / safeTotalMs.toFloat())
+                                        val isSelected = seg.clip.id == selectedClip?.id
+                                        val laneEmphasis = NleTrackPresentation.emphasis(isSelected, idx == activeSegIndex)
+                                        val isEmptyCell = NleTrackPresentation.subtitleCellIsEmpty(cell.previewText)
+                                        val cellLabel = NleTrackPresentation.subtitleCellLabel(
+                                            cueCount = cell.cueCount,
+                                            previewText = cell.previewText,
+                                            entryCell = idx == 0
                                         )
+                                        val cellBg = when {
+                                            NleTrackPresentation.usesSelectedTint(NleLane.SUBTITLE, laneEmphasis) -> CueColors.AccentBlue.copy(alpha = 0.16f)
+                                            NleTrackPresentation.usesPlayingTint(laneEmphasis) -> CueColors.AccentCoral.copy(alpha = 0.12f)
+                                            !isEmptyCell -> CueColors.AccentBlueSoft
+                                            else -> CueColors.SurfaceMuted
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .width(widthDp.coerceAtLeast(28.dp))
+                                                .fillMaxHeight()
+                                                .padding(horizontal = 1.dp)
+                                                .clip(RoundedCornerShape(5.dp))
+                                                .background(cellBg)
+                                                .semantics {
+                                                    contentDescription = if (isEmptyCell) {
+                                                        "为第 ${idx + 1} 段添加字幕"
+                                                    } else {
+                                                        "编辑第 ${idx + 1} 段字幕：$cellLabel"
+                                                    }
+                                                }
+                                                .clickable(
+                                                    role = Role.Button,
+                                                    onClickLabel = if (isEmptyCell) "添加字幕" else "编辑字幕"
+                                                ) {
+                                                    onSelectClip(seg.clip.id)
+                                                    onEditSubtitle(seg.clip)
+                                                }
+                                                .padding(horizontal = 4.dp),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            if (isSelected) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .align(Alignment.CenterStart)
+                                                        .width(2.dp)
+                                                        .fillMaxHeight()
+                                                        .background(CueColors.AccentBlue)
+                                                )
+                                            }
+                                            Text(
+                                                text = cellLabel,
+                                                fontSize = 8.sp,
+                                                color = if (!isEmptyCell || isSelected) CueColors.AccentBlue else CueColors.AccentBlue.copy(alpha = 0.72f),
+                                                fontWeight = if (isEmptyCell) FontWeight.SemiBold else FontWeight.Normal,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = if (isSelected) Modifier.padding(start = 4.dp) else Modifier
+                                            )
+                                        }
                                     }
                                 }
+                                // 空字幕轨：首格已直接展示「+ 添加字幕」轻量入口（整轨为空时同样如此），
+                                // 点按任意空字幕格即打开该片段的字幕编辑；不额外叠加遮挡字幕文本的浮层。
                             }
 
-                            // D. 轨道 3：音频 RMS 波形 + BGM 节拍轨 + 音效标记
+                            // D. 轨道 3：音频波形 + BGM 节拍 + 音效标记（标题条与波形区分层；仅选中片段浅底强调，不描边）
                             val beatsMs = remember(customBgmBeatsJson, bgmTrack, safeTotalMs) {
                                 val customBeats = AudioBeatDetector.decodeLongListJson(customBgmBeatsJson)
                                 if (customBeats.isNotEmpty()) {
@@ -857,6 +1181,14 @@ fun NleTimelineEditor(
                                     }
                                 } else emptyList()
                             }
+                            val bgmLabel = when {
+                                customBgmName.isNotBlank() -> "$customBgmName (${customBgmBpm}BPM)"
+                                bgmTrack != BgmTrack.NONE -> bgmTrack.displayName
+                                else -> "原声波形轨"
+                            }
+                            val audioLayout = remember(audioTrackH, isExpandedLayout) {
+                                NleTrackPresentation.audioLaneLayout(audioTrackH.value, isExpandedLayout)
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -864,7 +1196,13 @@ fun NleTimelineEditor(
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(CueColors.TintMintSoft)
                             ) {
-                                Row(modifier = Modifier.fillMaxSize()) {
+                                // 波形区：位于标题条下方，不与标题文字重叠
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = audioLayout.waveTopDp.dp)
+                                        .height(audioLayout.waveHeightDp.dp)
+                                ) {
                                     segments.forEachIndexed { idx, seg ->
                                         val widthDp = computedWidthDp * (seg.playbackDurationMs.toFloat() / safeTotalMs.toFloat())
                                         val bars = remember(seg.clip.waveformJson) {
@@ -872,13 +1210,21 @@ fun NleTimelineEditor(
                                                 .ifEmpty { List(16) { 0.25f } }
                                         }
                                         val clipSfx = sfxEvents.filter { it.clipId == seg.clip.id }
+                                        val isSelected = seg.clip.id == selectedClip?.id
+                                        val laneEmphasis = NleTrackPresentation.emphasis(isSelected, idx == activeSegIndex)
                                         Box(
                                             modifier = Modifier
                                                 .width(widthDp.coerceAtLeast(28.dp))
                                                 .fillMaxHeight()
                                                 .padding(horizontal = 1.dp)
                                                 .clip(RoundedCornerShape(5.dp))
-                                                .nleActiveCellHighlight(idx == activeSegIndex, RoundedCornerShape(5.dp))
+                                                .background(
+                                                    when {
+                                                        NleTrackPresentation.usesSelectedTint(NleLane.AUDIO, laneEmphasis) -> CueColors.AccentBlue.copy(alpha = 0.14f)
+                                                        NleTrackPresentation.usesPlayingTint(laneEmphasis) -> CueColors.AccentCoral.copy(alpha = 0.12f)
+                                                        else -> Color.Transparent
+                                                    }
+                                                )
                                         ) {
                                             Canvas(modifier = Modifier.fillMaxSize()) {
                                                 val count = bars.size.coerceAtLeast(1)
@@ -902,7 +1248,7 @@ fun NleTimelineEditor(
                                                 val frac = (ev.atOffsetMs.toFloat() / seg.playbackDurationMs.toFloat()).coerceIn(0f, 0.95f)
                                                 Box(
                                                     modifier = Modifier
-                                                        .offset(x = widthDp * frac, y = 2.dp)
+                                                        .offset(x = widthDp * frac, y = 1.dp)
                                                         .clip(RoundedCornerShape(4.dp))
                                                         .background(CueColors.AccentAmber)
                                                         .clickable { onDeleteSfxEvent(ev.id) }
@@ -914,8 +1260,13 @@ fun NleTimelineEditor(
                                         }
                                     }
                                 }
-                                // BGM 鼓点卡点竖线
-                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                // BGM 鼓点卡点竖线：只画在波形区，不穿过标题条
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = audioLayout.waveTopDp.dp)
+                                        .height(audioLayout.waveHeightDp.dp)
+                                ) {
                                     beatsMs.forEach { bMs ->
                                         val bx = (bMs.toFloat() / safeTotalMs.toFloat()) * size.width
                                         drawLine(
@@ -926,29 +1277,30 @@ fun NleTimelineEditor(
                                         )
                                     }
                                 }
-                                val bgmLabel = when {
-                                    customBgmName.isNotBlank() -> "$customBgmName (${customBgmBpm}BPM)"
-                                    bgmTrack != BgmTrack.NONE -> bgmTrack.displayName
-                                    else -> "原声波形轨"
-                                }
+                                // 标题条：独立置顶一层（不透明底），标题与波形分层显示
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .padding(horizontal = 5.dp, vertical = 1.dp)
+                                        .align(Alignment.TopStart)
+                                        .fillMaxWidth()
+                                        .height(audioLayout.titleHeightDp.dp)
+                                        .clipToBounds()
+                                        .background(CueColors.TintMintSoft)
+                                        .padding(horizontal = 5.dp)
                                 ) {
                                     if (customBgmName.isNotBlank() || bgmTrack != BgmTrack.NONE) {
                                         Icon(
                                             imageVector = CueLineIcons.MusicNote,
                                             contentDescription = null,
                                             tint = CueColors.AccentEmerald,
-                                            modifier = Modifier.size(10.dp)
+                                            modifier = Modifier.size(9.dp)
                                         )
                                         Spacer(Modifier.width(3.dp))
                                     }
                                     Text(
                                         text = bgmLabel,
                                         fontSize = 8.sp,
+                                        lineHeight = 10.sp,
                                         color = CueColors.AccentEmerald,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -957,7 +1309,7 @@ fun NleTimelineEditor(
                                 }
                             }
 
-                            // E. 轨道 4：矢量动效贴纸轨（当前播放片段高亮）
+                            // E. 轨道 4：矢量动效贴纸轨（仅选中片段浅底强调，不描边）
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -966,17 +1318,24 @@ fun NleTimelineEditor(
                                 segments.forEachIndexed { idx, seg ->
                                     val widthDp = computedWidthDp * (seg.playbackDurationMs.toFloat() / safeTotalMs.toFloat())
                                     val clipMotions = motionOverlays.filter { it.clipId == seg.clip.id }
+                                    val isSelected = seg.clip.id == selectedClip?.id
+                                    val laneEmphasis = NleTrackPresentation.emphasis(isSelected, idx == activeSegIndex)
+                                    val cellBg = when {
+                                        NleTrackPresentation.usesSelectedTint(NleLane.MOTION, laneEmphasis) -> CueColors.AccentBlue.copy(alpha = 0.16f)
+                                        NleTrackPresentation.usesPlayingTint(laneEmphasis) -> CueColors.AccentCoral.copy(alpha = 0.12f)
+                                        clipMotions.isNotEmpty() -> CueColors.TintLavenderSoft
+                                        else -> CueColors.SurfaceMuted
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .width(widthDp.coerceAtLeast(28.dp))
                                             .fillMaxHeight()
                                             .padding(horizontal = 1.dp)
                                             .clip(RoundedCornerShape(5.dp))
-                                            .background(if (clipMotions.isNotEmpty()) CueColors.TintLavenderSoft else CueColors.SurfaceMuted)
-                                            .nleActiveCellHighlight(idx == activeSegIndex, RoundedCornerShape(5.dp))
+                                            .background(cellBg)
                                             .clickable {
                                                 onSelectClip(seg.clip.id)
-                                                activeTool = NleInspectorTool.ADD_EFFECT
+                                                selectTool(NleInspectorTool.ADD_EFFECT)
                                             }
                                             .padding(horizontal = 4.dp),
                                         contentAlignment = Alignment.CenterStart
@@ -1045,47 +1404,51 @@ fun NleTimelineEditor(
                         }
                     }
                 }
-            }
         }
 
         // 3. 剪映式底部上下文工具栏（针对当前选中片段）
+        // P04：单行工具在窄屏只能露出一部分，右/左边缘给出淡出 + 箭头提示并可点按翻页，避免用户猜测可以横滑。
         if (selectedClip != null) {
             Spacer(modifier = Modifier.height(10.dp))
+            val dockScroll = rememberScrollState()
+            val dockScope = rememberCoroutineScope()
+            Box(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                    .semantics { contentDescription = "片段工具栏：左右滑动查看更多工具" }
+                    .horizontalScroll(dockScroll),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 NleDockButton(
                     icon = Icons.Outlined.Tune,
                     label = "区间",
                     active = activeTool == NleInspectorTool.TRIM,
-                    onClick = { activeTool = if (activeTool == NleInspectorTool.TRIM) NleInspectorTool.NONE else NleInspectorTool.TRIM }
+                    onClick = { selectTool(if (activeTool == NleInspectorTool.TRIM) NleInspectorTool.NONE else NleInspectorTool.TRIM) }
                 )
                 NleDockButton(
                     icon = Icons.Outlined.Speed,
                     label = "${selectedClip.speed}x",
                     active = activeTool == NleInspectorTool.SPEED || kotlin.math.abs(selectedClip.speed - 1f) > 0.05f,
-                    onClick = { activeTool = if (activeTool == NleInspectorTool.SPEED) NleInspectorTool.NONE else NleInspectorTool.SPEED }
+                    onClick = { selectTool(if (activeTool == NleInspectorTool.SPEED) NleInspectorTool.NONE else NleInspectorTool.SPEED) }
                 )
                 NleDockButton(
                     icon = if (selectedClip.volumeGain <= 0.02f) Icons.AutoMirrored.Outlined.VolumeOff else Icons.AutoMirrored.Outlined.VolumeUp,
                     label = if (selectedClip.volumeGain <= 0.02f) "静音" else "音量",
                     active = activeTool == NleInspectorTool.VOLUME,
-                    onClick = { activeTool = if (activeTool == NleInspectorTool.VOLUME) NleInspectorTool.NONE else NleInspectorTool.VOLUME }
+                    onClick = { selectTool(if (activeTool == NleInspectorTool.VOLUME) NleInspectorTool.NONE else NleInspectorTool.VOLUME) }
                 )
                 NleDockButton(
                     icon = Icons.Outlined.SwapHoriz,
                     label = ClipTransition.fromNameSafe(selectedClip.transitionType).displayName,
                     active = activeTool == NleInspectorTool.TRANSITION,
-                    onClick = { activeTool = if (activeTool == NleInspectorTool.TRANSITION) NleInspectorTool.NONE else NleInspectorTool.TRANSITION }
+                    onClick = { selectTool(if (activeTool == NleInspectorTool.TRANSITION) NleInspectorTool.NONE else NleInspectorTool.TRANSITION) }
                 )
                 NleDockButton(
                     icon = Icons.Outlined.AutoAwesome,
                     label = "贴纸音效",
                     active = activeTool == NleInspectorTool.ADD_EFFECT,
-                    onClick = { activeTool = if (activeTool == NleInspectorTool.ADD_EFFECT) NleInspectorTool.NONE else NleInspectorTool.ADD_EFFECT }
+                    onClick = { selectTool(if (activeTool == NleInspectorTool.ADD_EFFECT) NleInspectorTool.NONE else NleInspectorTool.ADD_EFFECT) }
                 )
                 NleDockButton(
                     icon = Icons.Outlined.Edit,
@@ -1115,19 +1478,19 @@ fun NleTimelineEditor(
                     icon = Icons.Outlined.ColorLens,
                     label = "调色",
                     active = activeTool == NleInspectorTool.COLOR || kotlin.math.abs(selectedClip.brightness) > 0.01f || kotlin.math.abs(selectedClip.contrast - 1f) > 0.01f || kotlin.math.abs(selectedClip.saturation - 1f) > 0.01f || selectedClip.vignette > 0.01f,
-                    onClick = { activeTool = if (activeTool == NleInspectorTool.COLOR) NleInspectorTool.NONE else NleInspectorTool.COLOR }
+                    onClick = { selectTool(if (activeTool == NleInspectorTool.COLOR) NleInspectorTool.NONE else NleInspectorTool.COLOR) }
                 )
                 NleDockButton(
                     icon = Icons.Outlined.CropRotate,
                     label = "变换",
                     active = activeTool == NleInspectorTool.TRANSFORM || selectedClip.rotationDeg != 0 || selectedClip.mirrorHorizontal || kotlin.math.abs(selectedClip.scaleZoom - 1f) > 0.01f,
-                    onClick = { activeTool = if (activeTool == NleInspectorTool.TRANSFORM) NleInspectorTool.NONE else NleInspectorTool.TRANSFORM }
+                    onClick = { selectTool(if (activeTool == NleInspectorTool.TRANSFORM) NleInspectorTool.NONE else NleInspectorTool.TRANSFORM) }
                 )
                 NleDockButton(
                     icon = Icons.Outlined.MovieFilter,
                     label = "运镜",
                     active = activeTool == NleInspectorTool.KEN_BURNS || KenBurnsMode.fromNameSafe(selectedClip.kenBurnsMode) != KenBurnsMode.NONE,
-                    onClick = { activeTool = if (activeTool == NleInspectorTool.KEN_BURNS) NleInspectorTool.NONE else NleInspectorTool.KEN_BURNS }
+                    onClick = { selectTool(if (activeTool == NleInspectorTool.KEN_BURNS) NleInspectorTool.NONE else NleInspectorTool.KEN_BURNS) }
                 )
                 NleDockButton(
                     icon = Icons.Outlined.ContentCopy,
@@ -1162,6 +1525,83 @@ fun NleTimelineEditor(
                     active = !selectedClip.includeInEdit,
                     onClick = { onToggleInclude(selectedClip.id, !selectedClip.includeInEdit) }
                 )
+            }
+            if (dockScroll.canScrollBackward) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .heightIn(min = CueDimens.touchTarget)
+                        .width(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(CueColors.CardSurface, CueColors.CardSurface.copy(alpha = 0f))
+                            )
+                        )
+                        .semantics { contentDescription = "向左查看更多片段工具" }
+                        .clickable(role = Role.Button, onClickLabel = "向左查看更多片段工具") {
+                            dockScope.launch {
+                                dockScroll.animateScrollTo((dockScroll.value - 240).coerceAtLeast(0))
+                            }
+                        },
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 2.dp)
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(CueColors.CardSurface)
+                            .border(1.dp, CueColors.BorderHairline, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = null,
+                            tint = CueColors.InkPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+            if (dockScroll.canScrollForward) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .heightIn(min = CueDimens.touchTarget)
+                        .width(56.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(CueColors.CardSurface.copy(alpha = 0f), CueColors.CardSurface)
+                            )
+                        )
+                        .semantics { contentDescription = "向右滑动查看更多片段工具" }
+                        .clickable(role = Role.Button, onClickLabel = "向右滑动查看更多片段工具") {
+                            dockScope.launch {
+                                dockScroll.animateScrollTo((dockScroll.value + 240).coerceAtMost(dockScroll.maxValue))
+                            }
+                        },
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .padding(end = 2.dp)
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(CueColors.CardSurface)
+                            .border(1.dp, CueColors.BorderHairline, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                            contentDescription = null,
+                            tint = CueColors.InkPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
             }
 
             // 4. 展开的微调子面板
@@ -1480,7 +1920,59 @@ fun NleTimelineEditor(
         }
     }
 }
+}
 
+/** 字幕轨格数据：片段 + 字幕句数 + 预览文案（空白时显示轻量「+ 字幕」入口）。 */
+private data class SubtitleLaneCell(
+    val seg: TimelineSegmentWindow,
+    val cueCount: Int,
+    val previewText: String
+)
+
+/** 主工具条按钮：图标 + 文字竖排，触控热区固定 48dp × 48dp，可读说明写入语义。 */
+@Composable
+private fun NlePrimaryToolButton(
+    icon: ImageVector,
+    label: String,
+    contentDescription: String,
+    enabled: Boolean = true,
+    tint: Color = CueColors.InkPrimary,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .size(CueDimens.touchTarget)
+            .clip(RoundedCornerShape(10.dp))
+            .semantics { this.contentDescription = contentDescription }
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClickLabel = contentDescription,
+                onClick = onClick
+            )
+            .alpha(if (enabled) 1f else 0.38f),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = label,
+            fontSize = 9.sp,
+            lineHeight = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = tint,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+/** 底部上下文工具栏按钮：最小触控热区 48dp（高度），图标语义合并到按钮说明。 */
 @Composable
 private fun NleDockButton(
     icon: ImageVector,
@@ -1490,6 +1982,7 @@ private fun NleDockButton(
 ) {
     Column(
         modifier = Modifier
+            .heightIn(min = CueDimens.touchTarget)
             .clip(RoundedCornerShape(10.dp))
             .background(if (active) CueColors.AccentBlueSoft else CueColors.SurfaceMuted)
             .border(
@@ -1497,13 +1990,15 @@ private fun NleDockButton(
                 color = if (active) CueColors.AccentBlue else Color.Transparent,
                 shape = RoundedCornerShape(10.dp)
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .semantics { contentDescription = label }
+            .clickable(role = Role.Button, onClickLabel = label, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = label,
+            contentDescription = null,
             tint = if (active) CueColors.AccentBlue else CueColors.InkPrimary,
             modifier = Modifier.size(16.dp)
         )
@@ -1511,30 +2006,11 @@ private fun NleDockButton(
         Text(
             text = label,
             fontSize = 10.sp,
+            lineHeight = 12.sp,
             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
             color = if (active) CueColors.AccentBlue else CueColors.InkPrimary,
             maxLines = 1,
             softWrap = false
         )
     }
-}
-
-/**
- * 当前播放位置所在片段的轨道格高亮（珊瑚色描边 + 轻微底色），用于字幕 / 音频 / 动效轨，
- * 与播放头颜色一致，便于一眼定位“正在播放”的片段。
- */
-@Composable
-private fun Modifier.nleActiveCellHighlight(isActive: Boolean, shape: Shape): Modifier {
-    if (!isActive) return this
-    return this
-        .background(CueColors.AccentCoral.copy(alpha = 0.10f), shape)
-        .border(1.5.dp, CueColors.AccentCoral, shape)
-}
-
-private fun formatTimecode(ms: Long): String {
-    val totalTenths = (ms.coerceAtLeast(0L) / 100L)
-    val sec = (totalTenths / 10L) % 60L
-    val min = totalTenths / 600L
-    val tenth = totalTenths % 10L
-    return String.format(Locale.US, "%02d:%02d.%d", min, sec, tenth)
 }

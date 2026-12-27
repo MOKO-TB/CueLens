@@ -199,16 +199,15 @@ object EdgeVisualSemanticEngine {
         val normalized = l2Normalize(rawVec)
 
         val tags = buildList {
-            if (foodWarmRatio > 0.35f || (hueBins[0] + hueBins[1]) / total > 0.25f) add("暖调美食")
-            if (darkRatio > 0.42f && sparkleRatio > 0.16f) add("夜景霓虹")
-            else if (darkRatio > 0.50f) add("暗调氛围")
-            if (skyRatio > 0.32f) add("户外晴空")
-            if (hueBins[2] / total > 0.16f) add("自然绿植")
-            if (skinRatio > 0.22f) add("人像画面")
-            if (centerBorderRatio > 0.58f) add("微距特写")
-            if (brightRatio > 0.28f && meanLuma > 0.58f) add("明亮通透")
-            if (hueBins[0] / total > 0.14f && hueBins[1] / total > 0.14f && meanLuma < 0.65f) add("日落黄昏")
-            if (isEmpty()) add("日常记录")
+            if (foodWarmRatio > 0.35f || (hueBins[0] + hueBins[1]) / total > 0.25f) add("暖色画面")
+            if (darkRatio > 0.42f && sparkleRatio > 0.16f) add("暗部点状高光")
+            else if (darkRatio > 0.50f) add("暗调画面")
+            if (skyRatio > 0.32f) add("上方偏蓝")
+            if (hueBins[2] / total > 0.16f) add("绿色占比较高")
+            if (skinRatio > 0.22f) add("暖色区域较多")
+            if (centerBorderRatio > 0.58f) add("中心纹理突出")
+            if (brightRatio > 0.28f && meanLuma > 0.58f) add("明亮画面")
+            if (hueBins[0] / total > 0.14f && hueBins[1] / total > 0.14f && meanLuma < 0.65f) add("低亮度暖调")
         }.distinct().take(4)
 
         val aesthetic = (
@@ -291,6 +290,25 @@ object EdgeVisualSemanticEngine {
         )
     }
 
+    private val legacyTags = mapOf(
+        "暖调美食" to "暖色画面",
+        "夜景霓虹" to "暗部点状高光",
+        "户外晴空" to "上方偏蓝",
+        "自然绿植" to "绿色占比较高",
+        "人像画面" to "暖色区域较多",
+        "微距特写" to "中心纹理突出",
+        "日落黄昏" to "低亮度暖调",
+        "日常记录" to "",
+        "暗调氛围" to "暗调画面",
+        "明亮通透" to "明亮画面",
+    )
+
+    fun normalizedVisualTags(csv: String): List<String> = csv.split(',')
+        .map { it.trim() }
+        .map { legacyTags[it] ?: it }
+        .filter { it.isNotEmpty() }
+        .distinct()
+
     /**
      * 语义搜索打分（0..1+）：融合关键词文本匹配 + 标签匹配 + 24 维视觉向量余弦相似度。
      */
@@ -301,7 +319,7 @@ object EdgeVisualSemanticEngine {
         var score = 0f
         if (clip.voiceNote.lowercase(Locale.getDefault()).contains(q)) score += 0.90f
         if (clip.subtitleDraft.lowercase(Locale.getDefault()).contains(q)) score += 0.75f
-        if (clip.visualTags.lowercase(Locale.getDefault()).contains(q)) score += 0.80f
+        if (normalizedVisualTags(clip.visualTags).any { it.lowercase(Locale.getDefault()).contains(q) }) score += 0.80f
         if (clip.locationHint.lowercase(Locale.getDefault()).contains(q)) score += 0.55f
 
         val clipVec = decodeEmbeddingCsv(clip.visualEmbedding)

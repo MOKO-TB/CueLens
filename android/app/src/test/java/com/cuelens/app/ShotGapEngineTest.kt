@@ -28,10 +28,14 @@ import com.cuelens.app.edge.VideoHighlightAnalyzer
 import com.cuelens.app.model.BgmTrack
 import com.cuelens.app.model.ClipTimeSample
 import com.cuelens.app.model.ColorLutPreset
+import com.cuelens.app.model.ConfirmedTarget
 import com.cuelens.app.model.FaceRegion
 import com.cuelens.app.model.FactCategory
 import com.cuelens.app.model.FrameMetrics
+import com.cuelens.app.model.NarrativePurpose
 import com.cuelens.app.model.NarrativeStyle
+import com.cuelens.app.model.ShotSize
+import com.cuelens.app.model.SlotGoalStatus
 import com.cuelens.app.model.SfxType
 import com.cuelens.app.model.ShotType
 import com.cuelens.app.model.SpeechAnalysisResult
@@ -98,6 +102,16 @@ class ShotGapEngineTest {
         val state = ShotGapEngine.evaluate(slots, clips, null)
         assertEquals(25, state.completionPercent)
         assertTrue(state.radarMessage.contains("已连拍多段远景"))
+        assertEquals(2L, state.nextSuggestedSlotId)
+        assertTrue(state.radarMessage.contains(state.nextSuggestedSlotTitle))
+    }
+
+    @Test
+    fun gapRadar_exposesCoverageAndNextIdWhenImportedClipHasNoSlot() {
+        val state = ShotGapEngine.evaluate(sampleSlots(), listOf(sampleClip(20, ShotType.WIDE)))
+        assertEquals(setOf(1L), state.coveredSlotIds)
+        assertEquals(1, state.completedSlots)
+        assertEquals(2L, state.nextSuggestedSlotId)
     }
 
     @Test
@@ -832,5 +846,166 @@ class ShotGapEngineTest {
             assertTrue(preset.tokensUrls.any { it.contains("hf-mirror.com") && it.endsWith("tokens.txt") })
             assertTrue(preset.tokensUrls.any { it.contains("huggingface.co") && it.endsWith("tokens.txt") })
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 任务卡 02 · 统一各入口的下一镜判断（统一引擎 → 雷达）
+    // ------------------------------------------------------------------
+
+    @Test
+    fun gapRadar_lockedSlotTakesPriorityAndNextShotPicksNextUnfinishedTarget() {
+        val slots = sampleSlots()
+        // 未锁定：下一镜 = 排序最前的缺口（门头远景）。
+        val free = ShotGapEngine.evaluate(slots, emptyList(), null)
+        assertEquals(1L, free.nextSuggestedSlotId)
+        assertFalse(free.nextShotIsOptionalRetake)
+        assertTrue(free.nextShotBasisLabel.contains("缺口"))
+
+        // 已锁定槽位 1：当前镜头优先锁定 1；「下一镜」取下一个未完成目标（槽位 2），不再返回锁定槽位。
+        val locked = ShotGapEngine.evaluate(slots, emptyList(), null, lockedSlotId = 1L)
+        assertEquals(1L, locked.lockedSlotId)
+        assertEquals(2L, locked.nextSuggestedSlotId)
+        assertEquals("推门转场", locked.nextSuggestedSlotTitle)
+        assertTrue(locked.nextShotBasisLabel.contains("已锁定「门头远景」"))
+
+        // 已锁定槽位 2（排序靠后的缺口）：下一镜取剩余缺口里排序最前的槽位 1。
+        val lockedSecond = ShotGapEngine.evaluate(slots, emptyList(), null, lockedSlotId = 2L)
+        assertEquals(2L, lockedSecond.lockedSlotId)
+        assertEquals(1L, lockedSecond.nextSuggestedSlotId)
+    }
+
+    @Test
+    fun gapRadar_allCoveredEntersOptionalRetakeExplicitly() {
+        val slots = sampleSlots()
+        val clips = listOf(
+            sampleClip(1, ShotType.WIDE),
+            sampleClip(2, ShotType.TRANSITION),
+            sampleClip(3, ShotType.CLOSE_UP),
+            sampleClip(4, ShotType.TALKING, voiceNote = "这家咖啡不错")
+        )
+        val targets = listOf(
+            ConfirmedTarget("t-1", 1L, "/tmp/clip_1.mp4", 0L, 4_000L, 1L, confirmedAtMs = 1L),
+            ConfirmedTarget("t-2", 1L, "/tmp/clip_2.mp4", 0L, 4_000L, 2L, confirmedAtMs = 2L),
+            ConfirmedTarget("t-3", 1L, "/tmp/clip_3.mp4", 0L, 4_000L, 3L, confirmedAtMs = 3L),
+            ConfirmedTarget("t-4", 1L, "/tmp/clip_4.mp4", 0L, 4_000L, 4L, confirmedAtMs = 4L)
+        )
+        val state = ShotGapEngine.evaluate(slots, clips, null, targets = targets)
+        assertEquals(100, state.completionPercent)
+        assertEquals(setOf(1L, 2L, 3L, 4L), state.confirmedSlotIds)
+        assertEquals(setOf(1L,2L,3L,4L), state.inEditSlotIds)
+        assertTrue(state.nextShotIsOptionalRetake)
+        assertEquals(1L, state.nextSuggestedSlotId)
+        assertEquals(1L, state.optionalRetakeSlotId)
+        assertTrue(state.nextShotBasisLabel.contains("可选补拍"))
+        assertTrue(state.radarMessage.contains("已齐备") && state.radarMessage.contains("可选补拍"))
+
+        // 锁定某个槽位且其余全部覆盖：可选补拍槽位排除当前锁定目标。
+        val locked = ShotGapEngine.evaluate(slots, clips, null, targets = targets, lockedSlotId = 1L)
+        assertEquals(1L, locked.lockedSlotId)
+        assertEquals(2L, locked.nextSuggestedSlotId)
+        assertTrue(locked.nextShotIsOptionalRetake)
+    }
+
+    @Test
+    fun gapRadar_confirmedButNotInEditKeepsProgress() {
+        val slots = listOf(
+            ShotSlotEntity(1, 1, 0, "拉花特写", ShotType.CLOSE_UP.name, "拍拉花"),
+            ShotSlotEntity(2, 1, 1, "门头远景", ShotType.WIDE.name, "拍门头")
+        )
+        val confirmedNotInEdit = sampleClip(10, ShotType.CLOSE_UP).copy(includeInEdit = false)
+        val targets = listOf(ConfirmedTarget("t-10", 1L, "/tmp/clip_10.mp4", 0L, 4_000L, 1L, confirmedAtMs = 1L))
+        val state = ShotGapEngine.evaluate(slots, listOf(confirmedNotInEdit), null, targets = targets)
+        assertEquals(setOf(1L), state.confirmedSlotIds)
+        assertTrue("未入剪但已确认的镜头不计入已入剪", state.inEditSlotIds.isEmpty())
+        assertEquals("保留进度，不再作为缺口推荐", 2L, state.nextSuggestedSlotId)
+        val latte = state.slotStates.first { it.slotId == 1L }
+        assertEquals(SlotGoalStatus.CONFIRMED, latte.status)
+        assertTrue(latte.hasMaterial && latte.goalConfirmed && !latte.inEdit)
+    }
+
+    @Test
+    fun gapRadar_mediumClipWithVoiceCanCandidateTalkingGoalAndKeepsObservedSize() {
+        // 中景 + 口述：实际观测景别仍是 MEDIUM，同时具备口述用途；可作为口述目标的候选。
+        val slots = listOf(
+            ShotSlotEntity(10, 1, 0, "现场评价", ShotType.TALKING.name, "说感受"),
+            ShotSlotEntity(11, 1, 1, "拉花特写", ShotType.CLOSE_UP.name, "拍拉花")
+        )
+        val mediumWithVoice = sampleClip(100, ShotType.MEDIUM, voiceNote = "窗边挺适合自习")
+        val state = ShotGapEngine.evaluate(slots, listOf(mediumWithVoice))
+        assertEquals(setOf(10L), state.coveredSlotIds)
+        assertEquals(setOf(10L), state.candidateSlotIds)
+        assertTrue("旧素材仅作候选，不算目标已确认", state.confirmedSlotIds.isEmpty())
+        assertEquals(SlotGoalStatus.CANDIDATE, state.slotStates.first { it.slotId == 10L }.status)
+        assertEquals(ShotType.TALKING, state.slotStates.first { it.slotId == 10L }.goal.legacy)
+        val profile = com.cuelens.app.edge.ShotGoalEngine.profileOf(mediumWithVoice)
+        assertTrue(state.slotStates.first { it.slotId == 10L }.goal.matches(profile))
+        assertEquals(ShotSize.MEDIUM, profile.observedSize)
+        assertEquals(11L, state.nextSuggestedSlotId)
+    }
+
+    @Test
+    fun gapRadar_reportsThreeStatesSeparatelyAndIgnoresStaleIsCompleted() {
+        val slots = listOf(
+            ShotSlotEntity(10, 1, 0, "门头远景", ShotType.WIDE.name, "拍门头", isCompleted = true),
+            ShotSlotEntity(11, 1, 1, "拉花特写", ShotType.CLOSE_UP.name, "拍拉花", isCompleted = true),
+            ShotSlotEntity(12, 1, 2, "现场评价", ShotType.TALKING.name, "说感受", isCompleted = false)
+        )
+        val clips = listOf(
+            sampleClip(100, ShotType.WIDE).copy(slotId = 10L, includeInEdit = true),
+            sampleClip(101, ShotType.CLOSE_UP).copy(slotId = 11L, includeInEdit = false)
+        )
+        val targets = listOf(
+            ConfirmedTarget("t-100", 1L, "/tmp/clip_100.mp4", 0L, 4_000L, 10L, confirmedAtMs = 1L),
+            ConfirmedTarget("t-101", 1L, "/tmp/clip_101.mp4", 0L, 4_000L, 11L, confirmedAtMs = 2L)
+        )
+        val state = ShotGapEngine.evaluate(slots, clips, null, targets = targets)
+        assertEquals(setOf(10L, 11L), state.coveredSlotIds)
+        assertEquals(setOf(10L, 11L), state.confirmedSlotIds)
+        assertEquals(setOf(10L), state.inEditSlotIds)
+        assertTrue(state.candidateSlotIds.isEmpty())
+        assertEquals("槽位 12 旧 isCompleted=false 但仍是缺口；11 已确认未入剪不算缺口", 12L, state.nextSuggestedSlotId)
+        val s11 = state.slotStates.first { it.slotId == 11L }
+        assertTrue(s11.hasMaterial && s11.goalConfirmed && !s11.inEdit)
+    }
+
+    @Test
+    fun gapRadar_mismatchGoodAndLowQualityAreSeparated() {
+        val slots = listOf(
+            ShotSlotEntity(10, 1, 0, "菜单特写", ShotType.CLOSE_UP.name, "拍菜单"),
+            ShotSlotEntity(11, 1, 1, "拉花特写", ShotType.CLOSE_UP.name, "拍拉花")
+        )
+        val clips = listOf(
+            // 关联到菜单特写但实际是远景、画质良好 → 错配待检查目标
+            sampleClip(100, ShotType.WIDE).copy(slotId = 10L),
+            // 关联到拉花特写、景别正确但画质低 → 低画质
+            sampleClip(101, ShotType.CLOSE_UP, sharpness = 20, stability = 30, exposure = 25).copy(slotId = 11L)
+        )
+        val state = ShotGapEngine.evaluate(slots, clips, null)
+        val s10 = state.slotStates.first { it.slotId == 10L }
+        val s11 = state.slotStates.first { it.slotId == 11L }
+        assertEquals(SlotGoalStatus.LOW_QUALITY, s10.status)
+        assertTrue(s10.mismatchGood && s10.lowQualityClipIds.isEmpty())
+        assertEquals(SlotGoalStatus.LOW_QUALITY, s11.status)
+        assertFalse(s11.mismatchGood)
+        assertTrue(s11.lowQualityOnly)
+        assertTrue("两者都不计入有可用素材", state.coveredSlotIds.isEmpty())
+        assertEquals(listOf(10L, 11L), state.slotStates.filter { !it.covered }.map { it.slotId })
+        // 错配但画质良好与低画质在清单里使用不同文案。
+        val report = com.cuelens.app.edge.PostShootGapReportBuilder.build(1L, "咖啡店", slots, clips)
+        val mismatchAdvice = report.items.first { it.slotId == 10L }.advice
+        val lowAdvice = report.items.first { it.slotId == 11L }.advice
+        assertTrue(mismatchAdvice.contains("检查目标") && !mismatchAdvice.contains("画质偏低"))
+        assertTrue(lowAdvice.contains("画质偏低"))
+        assertTrue(mismatchAdvice != lowAdvice)
+    }
+
+    @Test
+    fun gapRadar_reportsTalkingPurposeFromVoiceAndMediumObservedSize() {
+        val clip = sampleClip(200, ShotType.MEDIUM, voiceNote = "这杯拿铁18元，窗边有插座")
+        val profile = com.cuelens.app.edge.ShotGoalEngine.profileOf(clip)
+        assertEquals(ShotSize.MEDIUM, profile.observedSize)
+        assertTrue(profile.hasPurpose(NarrativePurpose.TALKING))
+        assertEquals(emptySet<NarrativePurpose>(), profile.confirmedPurposes())
+        assertTrue(profile.label.contains("中景") && profile.label.contains("现场口述"))
     }
 }

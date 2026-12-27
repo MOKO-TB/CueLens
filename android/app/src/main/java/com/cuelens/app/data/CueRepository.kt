@@ -1,5 +1,24 @@
 package com.cuelens.app.data
 
+import androidx.room.withTransaction
+import com.cuelens.app.reshoot.GuidedReshoot
+import com.cuelens.app.reshoot.PendingReshootRecord
+import com.cuelens.app.reshoot.PendingReshootStore
+import com.cuelens.app.reshoot.ReshootInsertSlot
+import com.cuelens.app.camera.StableRangeStore
+import com.cuelens.app.capture.CaptureJournalStore
+import com.cuelens.app.capture.CaptureTicket
+import com.cuelens.app.edit.BackgroundAnalysisToken
+import com.cuelens.app.edit.PendingSuggestionStore
+import com.cuelens.app.edit.PendingTranscriptionSuggestion
+import com.cuelens.app.edit.UserEditFenceStore
+import com.cuelens.app.fact.FactManualGuardStore
+import com.cuelens.app.fact.ManualFactGuard
+import com.cuelens.app.factledger.FactLedgerEngine
+import com.cuelens.app.quote.QuoteAssociationStore
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicLong
 import android.content.Context
 import android.net.Uri
 import com.cuelens.app.bundle.BundleImportResult
@@ -29,7 +48,10 @@ import com.cuelens.app.model.NarrativeBeat
 import com.cuelens.app.model.NarrativeStyle
 import com.cuelens.app.model.SceneTemplate
 import com.cuelens.app.model.SharingScope
+import com.cuelens.app.model.ShotGoalActionOutcome
 import com.cuelens.app.model.ShotType
+import com.cuelens.app.animatic.AnimaticDraftApplyResult
+import com.cuelens.app.animatic.AnimaticDraftPlan
 import com.cuelens.app.model.SubtitleStylePreset
 import com.cuelens.app.model.ThemeMode
 import com.cuelens.app.model.TimeCapsuleDraftEdit
@@ -39,6 +61,8 @@ import com.cuelens.app.stance.StanceVersionPlan
 import com.cuelens.app.perspective.PerspectiveVersionPlan
 import com.cuelens.app.stance.VersionBasisSource
 import com.cuelens.app.stance.VersionBasisState
+import com.cuelens.app.replace.PictureReplacementStore
+import com.cuelens.app.meaning.MeaningStore
 import com.cuelens.app.util.ThumbnailManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -52,9 +76,35 @@ import java.io.FileOutputStream
  * 本地业务仓库：管理项目、镜头槽位、片段、缩略图、事实核对与端云设置。
  */
 class CueRepository(context: Context) {
-    private val appContext = context.applicationContext
-    private val dao = CueDatabase.getInstance(appContext).cueDao()
-    private val prefs = appContext.getSharedPreferences("cuelens_settings", Context.MODE_PRIVATE)
+    internal val appContext = context.applicationContext
+    internal val dao = CueDatabase.getInstance(appContext).cueDao()
+    internal val prefs = appContext.getSharedPreferences("cuelens_settings", Context.MODE_PRIVATE)
+
+    // 任务卡 01：编辑保护状态沿用既有 cuelens_settings（键前缀 edit_protect_），不新增存储文件、不改 Room schema。
+    internal val keyValueStore: KeyValueStore = SharedPreferencesKeyValueStore(prefs)
+    internal val editFenceStore = UserEditFenceStore(keyValueStore)
+    internal val pendingSuggestionStore = PendingSuggestionStore(keyValueStore)
+    internal val pendingReshootStore = PendingReshootStore(keyValueStore)
+    internal val captureJournalStore = CaptureJournalStore(keyValueStore)
+    internal val factManualGuardStore = FactManualGuardStore(keyValueStore)
+    // 任务卡 02：分镜目标 / 用途确认 / 已移除候选沿用同一套 KeyValueStore（键前缀 shot_goal_）。
+    internal val shotGoalStore = ShotGoalStore(keyValueStore)
+    // 任务卡 04：原话↔已采用候选关联（键 quote_picture_associations_v1），交给 07 复用；沿用同一 KeyValueStore。
+    internal val quoteAssociationStore = QuoteAssociationStore(keyValueStore)
+    // 任务卡 05：稳定区间轻量元数据（键 stable_ranges_v1：候选核心 / 代表帧位置 / 手动锁定 / 确认应用），零 Room 迁移。
+    internal val stableRangeStore = StableRangeStore(keyValueStore)
+    // 任务卡 07：只换画面、保留原声的关联（键 picture_replacements_v1）；沿用同一 KeyValueStore，零 Room 迁移。
+    internal val pictureReplacementStore = PictureReplacementStore(keyValueStore)
+    // 任务卡 06：收工补救方案状态（键 shot_remedy_project_<id>_v1：离场 / 四选一处置 / 口述 / 删断言 / 补拍待办 / 去重指纹），零 Room 迁移。
+    internal val remedyStore = RemedyStore(keyValueStore)
+    // 任务卡 08：原意检查的原句记录与人工确认（键 meaning_check_v1）；沿用同一 KeyValueStore，零 Room 迁移。
+    internal val meaningStore = MeaningStore(keyValueStore)
+    internal val editCommitStore: EditCommitStore = RoomEditCommitStore(this)
+    /** 串行化「用户编辑围栏递增 + 听写提交 + 事实重建」，避免校验与写入之间被并发编辑插入。 */
+    internal val editFenceMutex = Mutex()
+    /** 串行化同一进程内的录制保存，配合数据库按文件路径查重实现幂等入库。 */
+    internal val captureSaveMutex = Mutex()
+    internal val adHocTicketSequence = AtomicLong(0L)
 
     fun observeProjects(): Flow<List<ProjectEntity>> = dao.observeProjects()
 
@@ -124,11 +174,20 @@ class CueRepository(context: Context) {
         dao.getSubtitleCues(projectId)
 
     suspend fun replaceSubtitleCuesForProject(projectId: Long, cues: List<SubtitleCueEntity>) {
-        dao.clearSubtitleCues(projectId)
-        if (cues.isNotEmpty()) {
-            dao.insertSubtitleCues(cues.map { it.copy(id = 0L, projectId = projectId) })
+        editFenceMutex.withLock {
+            val clipIds = dao.getClipsForProject(projectId).map { it.id }
+            clipIds.forEach { cid ->
+                val cleared = cues.none { it.clipId == cid && (it.textZh.isNotBlank() || it.textEn.isNotBlank()) }
+                editFenceStore.bumpSubtitleEdit(projectId, cid, cleared = cleared)
+            }
+            CueDatabase.getInstance(appContext).withTransaction {
+                dao.clearSubtitleCues(projectId)
+                if (cues.isNotEmpty()) {
+                    dao.insertSubtitleCues(cues.map { it.copy(id = 0L, projectId = projectId) })
+                }
+                touchProject(projectId)
+            }
         }
-        touchProject(projectId)
     }
 
     suspend fun replaceSubtitleCuesForClip(
@@ -136,22 +195,27 @@ class CueRepository(context: Context) {
         clipId: Long,
         cues: List<SubtitleCueEntity>
     ) {
-        dao.clearSubtitleCuesForClip(clipId)
-        val sorted = cues.filter { it.textZh.isNotBlank() || it.textEn.isNotBlank() }
-            .sortedBy { it.startMs }
-        if (sorted.isNotEmpty()) {
-            dao.insertSubtitleCues(sorted.map { it.copy(id = 0L, projectId = projectId, clipId = clipId) })
+        editFenceMutex.withLock {
+            val sorted = cues.filter { it.textZh.isNotBlank() || it.textEn.isNotBlank() }
+                .sortedBy { it.startMs }
+            editFenceStore.bumpSubtitleEdit(projectId, clipId, cleared = sorted.isEmpty())
+            CueDatabase.getInstance(appContext).withTransaction {
+                dao.clearSubtitleCuesForClipInProject(projectId, clipId)
+                if (sorted.isNotEmpty()) {
+                    dao.insertSubtitleCues(sorted.map { it.copy(id = 0L, projectId = projectId, clipId = clipId) })
+                }
+                val firstCue = sorted.firstOrNull()
+                dao.getClip(clipId)?.takeIf { it.projectId == projectId }?.let { clip ->
+                    dao.updateClip(
+                        clip.copy(
+                            subtitleDraft = firstCue?.textZh?.trim().orEmpty(),
+                            subtitleEn = firstCue?.textEn?.trim().orEmpty()
+                        )
+                    )
+                }
+                touchProject(projectId)
+            }
         }
-        val firstCue = sorted.firstOrNull()
-        dao.getClip(clipId)?.let { clip ->
-            dao.updateClip(
-                clip.copy(
-                    subtitleDraft = firstCue?.textZh?.trim().orEmpty(),
-                    subtitleEn = firstCue?.textEn?.trim().orEmpty()
-                )
-            )
-        }
-        touchProject(projectId)
     }
 
     suspend fun updateSubtitleCue(cue: SubtitleCueEntity) {
@@ -197,6 +261,22 @@ class CueRepository(context: Context) {
 
     suspend fun deleteProject(projectId: Long) {
         dao.deleteProject(projectId)
+        // 任务卡 01：项目删除后清理编辑保护状态，避免残留待办把素材/建议挂到已删除项目。
+        editFenceStore.clearProject(projectId)
+        pendingSuggestionStore.clearProject(projectId)
+        pendingReshootStore.clearProject(projectId)
+        captureJournalStore.removeProject(projectId)
+        factManualGuardStore.clearProject(projectId)
+        // 任务卡 02：清理该项目的目标关联 / 用途确认 / 已移除候选。
+        shotGoalStore.clearProject(projectId)
+        // 任务卡 04：清理该项目的原话↔候选关联（仅清本机键值，不触碰任何媒体文件）。
+        quoteAssociationStore.clearProject(projectId)
+        // 任务卡 07：清理该项目的换画面关联（仅清本机键值，不触碰任何媒体文件）。
+        pictureReplacementStore.clearProject(projectId)
+        // 任务卡 06：清理该项目的收工补救状态（离场 / 处置 / 口述 / 删断言 / 待确认补拍 / 去重指纹）。
+        remedyStore.clearProject(projectId)
+        // 任务卡 08：清理该项目的原句记录与人工确认（仅清本机键值，不触碰任何媒体文件）。
+        meaningStore.clearProject(projectId)
     }
 
     /**
@@ -209,93 +289,8 @@ class CueRepository(context: Context) {
      * - 只要包含演示片段，工程 isDemoData=true，标题与创作意图保留「演示数据」标注；
      * - 不修改任何源素材 / 源工程，不联网。
      */
-    suspend fun createTimeCapsuleProject(edit: TimeCapsuleDraftEdit): Long? {
-        val resolved = edit.orderedClips.mapNotNull { meta ->
-            dao.getClip(meta.clipId)?.let { source -> meta to source }
-        }
-        if (resolved.isEmpty()) return null
-        val hasDemoClip = resolved.any { (meta, source) ->
-            meta.isDemo ||
-                source.engineTag.contains("演示数据") || source.engineTag.contains("程序生成演示素材") ||
-                source.voiceNote.contains("演示数据") || source.visualTags.contains("演示数据") ||
-                source.contributorTag.contains("演示数据")
-        }
-        val title = TimeCapsuleNaming.normalizeProjectTitle(edit.title, edit.title, hasDemoClip)
-        val now = System.currentTimeMillis()
-        val projectId = dao.insertProject(
-            ProjectEntity(
-                title = title,
-                templateName = SceneTemplate.CUSTOM.name,
-                userIntent = (if (hasDemoClip) "[演示数据] " else "") +
-                    edit.themePrompt.ifBlank { "时间胶囊 · 回忆重温" },
-                createdAt = now,
-                updatedAt = now,
-                lastPlanEngine = "时间胶囊 · 端侧离线聚合",
-                narrativeStyle = edit.suggestedStyle.name,
-                bgmTrack = edit.suggestedBgm.name,
-                targetDurationSec = edit.targetDurationSec.coerceAtLeast(0),
-                colorLut = edit.suggestedLut.name,
-                blurPasserbyFaces = false,
-                aspectRatio = ExportAspectRatio.ORIGINAL.name,
-                sharingScope = SharingScope.PRIVATE.name,
-                activeVersionName = "时间胶囊草稿",
-                subtitleStyle = SubtitleStylePreset.CLASSIC_DARK.name,
-                isDemoData = hasDemoClip
-            )
-        )
-        val newClipIds = mutableListOf<Long>()
-        resolved.forEachIndexed { index, (meta, source) ->
-            val safeDuration = source.durationMs.coerceAtLeast(500L)
-            val cloned = source.copy(
-                id = 0L,
-                projectId = projectId,
-                slotId = null,
-                timelineOrder = index,
-                includeInEdit = true,
-                selectionReason = "${TimeCapsuleNaming.SELECTION_REASON_PREFIX}${meta.reason}",
-                trimStartMs = 0L,
-                trimEndMs = safeDuration,
-                durationMs = safeDuration,
-                speed = 1f,
-                transitionType = if (index == 0) ClipTransition.NONE.name else edit.suggestedTransition.name,
-                volumeGain = 1f,
-                brightness = 0f,
-                contrast = 1f,
-                saturation = 1f,
-                vignette = 0f,
-                rotationDeg = 0,
-                mirrorHorizontal = false,
-                scaleZoom = 1f,
-                kenBurnsMode = KenBurnsMode.NONE.name,
-                audioFadeInMs = 0L,
-                audioFadeOutMs = 0L,
-                voiceoverText = "",
-                voiceoverPath = "",
-                userLocked = false
-            )
-            newClipIds.add(dao.insertClip(cloned))
-        }
-        val firstClipId = newClipIds.firstOrNull()
-        if (firstClipId != null) {
-            val titleCard = edit.openingTitle.trim().ifBlank {
-                TimeCapsuleNaming.defaultOpeningTitle(edit.kind, title, hasDemoClip)
-            }
-            val subtitleCard = edit.openingSubtitle.trim()
-            dao.insertMotionOverlay(
-                MotionOverlayEntity(
-                    projectId = projectId,
-                    clipId = firstClipId,
-                    motionType = MotionType.TITLE_POP.name,
-                    title = titleCard.take(TimeCapsuleNaming.TITLE_CARD_MAX_TITLE),
-                    subtitle = subtitleCard.take(TimeCapsuleNaming.TITLE_CARD_MAX_SUBTITLE),
-                    accentHex = TimeCapsuleNaming.accentHex(edit.kind),
-                    startOffsetMs = 150L,
-                    durationMs = 2200L
-                )
-            )
-        }
-        return projectId
-    }
+    suspend fun createTimeCapsuleProject(edit: TimeCapsuleDraftEdit) : Long? =
+        createTimeCapsuleProjectImpl(edit)
 
     suspend fun updateProjectStyle(projectId: Long, style: NarrativeStyle) {
         val project = dao.getProject(projectId) ?: return
@@ -404,100 +399,16 @@ class CueRepository(context: Context) {
     /**
      * 导出单个工程的完整 8 表快照（供 `.cuelens.zip` 便携工程包使用）。
      */
-    suspend fun exportProjectDataSnapshot(projectId: Long): ProjectBundleSnapshot? {
-        val project = dao.getProject(projectId) ?: return null
-        return ProjectBundleSnapshot(
-            project = project,
-            slots = dao.getSlots(projectId),
-            clips = dao.getClipsForProject(projectId),
-            factChecks = dao.getFactChecks(projectId),
-            motionOverlays = dao.getMotionOverlays(projectId),
-            sfxEvents = dao.getSfxEvents(projectId),
-            subtitleCues = dao.getSubtitleCues(projectId),
-            timelineVersions = dao.getTimelineVersions(projectId)
-        )
-    }
+    suspend fun exportProjectDataSnapshot(projectId: Long) : ProjectBundleSnapshot? =
+        exportProjectDataSnapshotImpl(projectId)
 
     /**
      * 将校验通过的 `.cuelens.zip` 导入为全新独立工程，并完成全部外键重映射与媒体路径回填。
      */
     suspend fun importProjectFromBundle(
         payload: ProjectBundleManager.VerifiedBundlePayload
-    ): BundleImportResult {
-        val snap = payload.snapshot
-        val now = System.currentTimeMillis()
-        val mediaMap = payload.extractedMediaByName
-
-        var restoredMedia = 0
-        var missingMedia = 0
-        fun resolveMediaPath(rel: String): String {
-            if (rel.isBlank()) return ""
-            val clean = ProjectBundleCodec.toRelativeMediaName(rel)
-            val file = mediaMap[clean]
-            return if (file != null && file.exists()) {
-                restoredMedia++
-                file.absolutePath
-            } else {
-                missingMedia++
-                ""
-            }
-        }
-
-        val newProjectId = dao.insertProject(
-            snap.project.copy(
-                id = 0L,
-                title = "${snap.project.title} (导入)",
-                customBgmPath = resolveMediaPath(snap.project.customBgmPath),
-                createdAt = now,
-                updatedAt = now,
-                lastExportPath = null
-            )
-        )
-
-        val slotIdMap = mutableMapOf<Long, Long>()
-        for (slot in snap.slots) {
-            val insertedId = dao.insertSlot(slot.copy(id = 0L, projectId = newProjectId))
-            slotIdMap[slot.id] = insertedId
-        }
-
-        val clipIdMap = mutableMapOf<Long, Long>()
-        for (clip in snap.clips) {
-            val resolvedFile = resolveMediaPath(clip.filePath)
-            val resolvedThumb = resolveMediaPath(clip.thumbnailPath)
-            val resolvedVo = resolveMediaPath(clip.voiceoverPath)
-            val insertedId = dao.insertClip(
-                clip.copy(
-                    id = 0L,
-                    projectId = newProjectId,
-                    slotId = clip.slotId?.let { slotIdMap[it] },
-                    filePath = resolvedFile,
-                    thumbnailPath = resolvedThumb,
-                    voiceoverPath = resolvedVo
-                )
-            )
-            clipIdMap[clip.id] = insertedId
-        }
-
-        val remapped = ProjectBundleCodec.remapIdsForImport(
-            snapshot = snap,
-            newProjectId = newProjectId,
-            slotIdMap = slotIdMap,
-            clipIdMap = clipIdMap
-        )
-        if (remapped.factChecks.isNotEmpty()) dao.insertFactChecks(remapped.factChecks)
-        if (remapped.motionOverlays.isNotEmpty()) dao.insertMotionOverlays(remapped.motionOverlays)
-        if (remapped.sfxEvents.isNotEmpty()) dao.insertSfxEvents(remapped.sfxEvents)
-        if (remapped.subtitleCues.isNotEmpty()) dao.insertSubtitleCues(remapped.subtitleCues)
-        remapped.timelineVersions.forEach { dao.insertTimelineVersion(it) }
-
-        return BundleImportResult(
-            newProjectId = newProjectId,
-            projectTitle = "${snap.project.title} (导入)",
-            counts = ProjectBundleCodec.buildCounts(remapped),
-            restoredMediaCount = restoredMedia,
-            missingMediaCount = missingMedia
-        )
-    }
+    ) : BundleImportResult =
+        importProjectFromBundleImpl(payload)
 
     fun observeTimelineVersions(projectId: Long): Flow<List<TimelineVersionEntity>> =
         dao.observeTimelineVersions(projectId)
@@ -525,159 +436,29 @@ class CueRepository(context: Context) {
         basisSource: String = VersionBasisSource.LOCAL,
         localBasisSummary: String = "",
         stanceRole: String = ""
-    ): Long {
-        val project = dao.getProject(projectId) ?: return 0L
-        val clips = dao.getClipsForProject(projectId).sortedBy { it.timelineOrder }
-        val snapshots = clips.map { c ->
-            ClipEditSnapshot(
-                clipId = c.id,
-                timelineOrder = c.timelineOrder,
-                includeInEdit = c.includeInEdit,
-                trimStartMs = c.trimStartMs,
-                trimEndMs = if (c.trimEndMs > 0L) c.trimEndMs else c.durationMs,
-                selectionReason = c.selectionReason,
-                subtitleDraft = c.subtitleDraft,
-                subtitleEn = c.subtitleEn,
-                voiceoverText = c.voiceoverText,
-                voiceoverPath = c.voiceoverPath,
-                speed = c.speed,
-                transitionType = c.transitionType,
-                volumeGain = c.volumeGain
-            )
-        }
-        val totalMs = clips.filter { it.includeInEdit }.sumOf {
-            val e = if (it.trimEndMs > 0L) it.trimEndMs else it.durationMs
-            (((e - it.trimStartMs).coerceAtLeast(500L)) / it.speed.coerceIn(0.5f, 2.0f)).toLong().coerceAtLeast(300L)
-        }
-        val id = dao.insertTimelineVersion(
-            TimelineVersionEntity(
-                projectId = projectId,
-                name = name.take(20),
-                audiencePreset = preset.name,
-                narrativeStyle = project.narrativeStyle,
-                bgmTrack = project.bgmTrack,
-                colorLut = project.colorLut,
-                aspectRatio = project.aspectRatio,
-                totalDurationMs = totalMs,
-                snapshotsJson = encodeSnapshotsJson(snapshots),
-                basisSummary = basisSummary,
-                basisSource = basisSource,
-                localBasisSummary = localBasisSummary,
-                stanceRole = stanceRole
-            )
-        )
-        dao.updateProject(project.copy(activeVersionName = name.take(20), updatedAt = System.currentTimeMillis()))
-        return id
-    }
+    ) : Long =
+        saveTimelineVersionImpl(projectId, name, preset, basisSummary, basisSource, localBasisSummary, stanceRole)
 
     /**
      * 口述立场多版本衍生：把规划好的片段级编辑（入选 / 顺序 / 裁剪 / 变速 / 转场 / 选段依据）与版本级字段
      * （叙事风格 / 配乐 / 调色 / 目标时长）写回当前时间线，并保存为带依据摘要的 TimelineVersion。
      * 不修改原片文件、口述场记、字幕草稿、配音文案与项目画幅 / 自定义配乐设置。
      */
-    suspend fun applyStanceVersionPlan(projectId: Long, plan: StanceVersionPlan): Long {
-        val project = dao.getProject(projectId) ?: return 0L
-        val existing = dao.getClipsForProject(projectId)
-        val byId = existing.associateBy { it.id }
-        val updates = mutableListOf<ClipEntity>()
-        for (edit in plan.clips) {
-            val c = byId[edit.clipId] ?: continue
-            updates += c.copy(
-                timelineOrder = edit.timelineOrder,
-                includeInEdit = edit.includeInEdit,
-                trimStartMs = edit.trimStartMs,
-                trimEndMs = edit.trimEndMs,
-                speed = edit.speed,
-                transitionType = edit.transitionType,
-                volumeGain = edit.volumeGain,
-                selectionReason = edit.selectionReason
-            )
-        }
-        if (updates.isNotEmpty()) {
-            dao.updateClips(updates)
-        }
-        dao.updateProject(
-            project.copy(
-                narrativeStyle = plan.narrativeStyle.name,
-                bgmTrack = plan.bgmTrack.name,
-                colorLut = plan.colorLut.name,
-                targetDurationSec = plan.targetDurationSec.coerceAtLeast(0),
-                updatedAt = System.currentTimeMillis()
-            )
-        )
-        val basisText = plan.basisText
-        return saveTimelineVersion(
-            projectId = projectId,
-            name = plan.versionName,
-            preset = plan.preset,
-            basisSummary = basisText,
-            basisSource = VersionBasisSource.LOCAL,
-            localBasisSummary = basisText,
-            stanceRole = plan.role.name
-        )
-    }
+    suspend fun applyStanceVersionPlan(projectId: Long, plan: StanceVersionPlan) : Long =
+        applyStanceVersionPlanImpl(projectId, plan)
 
     /**
      * 覆盖式保存某个立场衍生角色：先应用并保存新快照，再删除该角色旧版本（按 stanceRole 识别，不误删手动 / 其它版本）。
      */
-    suspend fun replaceStanceVersion(projectId: Long, plan: StanceVersionPlan): Long {
-        val oldIds = dao.getTimelineVersions(projectId)
-            .filter { it.stanceRole == plan.role.name }
-            .map { it.id }
-        val newId = applyStanceVersionPlan(projectId, plan)
-        if (newId == 0L) return 0L
-        oldIds.forEach { if (it != newId) dao.deleteTimelineVersion(it) }
-        return newId
-    }
+    suspend fun replaceStanceVersion(projectId: Long, plan: StanceVersionPlan) : Long =
+        replaceStanceVersionImpl(projectId, plan)
 
     /**
      * 同行多视角共创：覆盖式保存某个成员视角或双视角反差版本（按 stanceRole == roleKey 识别），
      * 零 Room 迁移，可直接复用既有 A/B 版本并排对比与回滚。
      */
-    suspend fun replacePerspectiveVersion(projectId: Long, plan: PerspectiveVersionPlan): Long {
-        val project = dao.getProject(projectId) ?: return 0L
-        val existing = dao.getClipsForProject(projectId)
-        val byId = existing.associateBy { it.id }
-        val updates = mutableListOf<ClipEntity>()
-        for (d in plan.decisions) {
-            val c = byId[d.clipId] ?: continue
-            updates += c.copy(
-                timelineOrder = d.timelineOrder,
-                includeInEdit = d.included,
-                trimStartMs = d.trimStartMs,
-                trimEndMs = d.trimEndMs,
-                speed = d.speed,
-                transitionType = d.transition,
-                selectionReason = d.selectionReason
-            )
-        }
-        if (updates.isNotEmpty()) {
-            dao.updateClips(updates)
-        }
-        dao.updateProject(
-            project.copy(
-                narrativeStyle = plan.narrativeStyle.name,
-                bgmTrack = plan.bgmTrack.name,
-                colorLut = plan.colorLut.name,
-                updatedAt = System.currentTimeMillis()
-            )
-        )
-        val oldIds = dao.getTimelineVersions(projectId)
-            .filter { it.stanceRole == plan.roleKey }
-            .map { it.id }
-        val newId = saveTimelineVersion(
-            projectId = projectId,
-            name = plan.versionName,
-            preset = AudiencePreset.PUBLIC_GUIDE,
-            basisSummary = plan.basisSummary,
-            basisSource = VersionBasisSource.LOCAL,
-            localBasisSummary = plan.basisSummary,
-            stanceRole = plan.roleKey
-        )
-        if (newId == 0L) return 0L
-        oldIds.forEach { if (it != newId) dao.deleteTimelineVersion(it) }
-        return newId
-    }
+    suspend fun replacePerspectiveVersion(projectId: Long, plan: PerspectiveVersionPlan) : Long =
+        replacePerspectiveVersionImpl(projectId, plan)
 
     /** 云端优化成功后更新版本依据文案与来源标注（同时保留端侧基线，供回退）；状态转换由纯逻辑 [VersionBasisState] 完成。 */
     suspend fun updateTimelineVersionBasis(
@@ -685,55 +466,32 @@ class CueRepository(context: Context) {
         basisSummary: String,
         basisSource: String,
         localBasisSummary: String? = null
-    ): Boolean {
-        val version = dao.getTimelineVersion(versionId) ?: return false
-        val next = VersionBasisState(
-            basisSummary = version.basisSummary,
-            basisSource = version.basisSource,
-            localBasisSummary = version.localBasisSummary
-        ).applyCloud(basisSummary, basisSource, localBasisSummary)
-        dao.updateTimelineVersion(
-            version.copy(
-                basisSummary = next.basisSummary,
-                basisSource = next.basisSource,
-                localBasisSummary = next.localBasisSummary
-            )
-        )
-        return true
-    }
+    ) : Boolean =
+        updateTimelineVersionBasisImpl(versionId, basisSummary, basisSource, localBasisSummary)
 
     /** 回退到端侧规则依据文案：仅恢复依据文本与来源标注，版本快照与名称不变。无端侧基线时返回 false。 */
-    suspend fun rollbackTimelineVersionBasis(versionId: Long): Boolean {
-        val version = dao.getTimelineVersion(versionId) ?: return false
-        val next = VersionBasisState(
-            basisSummary = version.basisSummary,
-            basisSource = version.basisSource,
-            localBasisSummary = version.localBasisSummary
-        ).rollbackToLocal() ?: return false
-        dao.updateTimelineVersion(
-            version.copy(
-                basisSummary = next.basisSummary,
-                basisSource = next.basisSource
-            )
-        )
-        return true
-    }
+    suspend fun rollbackTimelineVersionBasis(versionId: Long) : Boolean =
+        rollbackTimelineVersionBasisImpl(versionId)
 
     suspend fun applyTimelineVersion(projectId: Long, version: TimelineVersionEntity) {
-        val snapshots = decodeSnapshotsJson(version.snapshotsJson)
-        restoreSnapshots(projectId, snapshots)
-        val project = dao.getProject(projectId) ?: return
-        dao.updateProject(
-            project.copy(
-                narrativeStyle = version.narrativeStyle,
-                bgmTrack = version.bgmTrack,
-                colorLut = version.colorLut,
-                aspectRatio = version.aspectRatio,
-                activeVersionName = version.name,
-                updatedAt = System.currentTimeMillis()
-            )
-        )
+        applyTimelineVersionImpl(projectId, version)
     }
+
+    /**
+     * 任务卡 09 · 用户主动「生成草稿」：只用已确认真实素材写时间线（有效区间来自任务卡 05），
+     * 旧时间线保存为版本「草稿前旧版」、新草稿保存为「试看草稿」，同一事务失败整体回滚；
+     * 占位文字 / 未确认候选 / 待确认补拍永不写入；存在锁定片段时拒绝且不改动时间线。
+     */
+    suspend fun generateAnimaticDraft(projectId: Long, draft: AnimaticDraftPlan): AnimaticDraftApplyResult =
+        generateAnimaticDraftImpl(projectId, draft)
+
+    /** 任务卡 09 · 试看序列换片：把某分镜已确认的旧素材替换为新素材（统一引擎校验，成功才在同一事务写目标关联）。 */
+    suspend fun replaceConfirmedClipForSlot(
+        projectId: Long,
+        slotId: Long,
+        newClipId: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): ShotGoalActionOutcome = replaceConfirmedClipForSlotImpl(projectId, slotId, newClipId, nowMs)
 
     /**
      * 版本对比「一键回滚」：把项目恢复到切换版本前的完整状态
@@ -748,22 +506,11 @@ class CueRepository(context: Context) {
         aspectRatio: String,
         activeVersionName: String
     ) {
-        restoreSnapshots(projectId, snapshots)
-        val project = dao.getProject(projectId) ?: return
-        dao.updateProject(
-            project.copy(
-                narrativeStyle = narrativeStyle,
-                bgmTrack = bgmTrack,
-                colorLut = colorLut,
-                aspectRatio = aspectRatio,
-                activeVersionName = activeVersionName,
-                updatedAt = System.currentTimeMillis()
-            )
-        )
+        rollbackTimelineVersionImpl(projectId, snapshots, narrativeStyle, bgmTrack, colorLut, aspectRatio, activeVersionName)
     }
 
     suspend fun deleteTimelineVersion(versionId: Long) {
-        dao.deleteTimelineVersion(versionId)
+        deleteTimelineVersionImpl(versionId)
     }
 
     suspend fun saveGeneratedMediaClip(
@@ -776,76 +523,14 @@ class CueRepository(context: Context) {
         mediaSourceType: String,
         isAiStylized: Boolean,
         insertAfterClipId: Long? = null
-    ): Long {
-        val existing = dao.getClipsForProject(projectId).sortedBy { it.timelineOrder }
-        val anchorIdx = insertAfterClipId?.let { aid -> existing.indexOfFirst { it.id == aid } } ?: -1
-        val targetOrder = if (anchorIdx >= 0) anchorIdx + 1 else existing.size
-        if (anchorIdx >= 0) {
-            val shifted = existing.drop(anchorIdx + 1).map { it.copy(timelineOrder = it.timelineOrder + 1) }
-            if (shifted.isNotEmpty()) dao.updateClips(shifted)
-        }
-        val thumbPath = withContext(Dispatchers.IO) {
-            ThumbnailManager.generateThumbnail(appContext, filePath).orEmpty()
-        }
-        val safeDur = durationMs.coerceAtLeast(1000L)
-        val id = dao.insertClip(
-            ClipEntity(
-                projectId = projectId,
-                slotId = null,
-                filePath = filePath,
-                durationMs = safeDur,
-                shotType = shotType.name,
-                sharpnessScore = 90,
-                exposureScore = 88,
-                stabilityScore = 96,
-                engineTag = if (isAiStylized) "Media3-StylizedCard" else "Media3-KenBurns",
-                voiceNote = voiceNote.trim(),
-                locationHint = locationHint.trim(),
-                timelineOrder = targetOrder,
-                includeInEdit = true,
-                selectionReason = if (isAiStylized) "AI 风格化定格创意卡片" else "照片 Ken Burns 动态运镜",
-                subtitleDraft = voiceNote.trim(),
-                thumbnailPath = thumbPath,
-                trimStartMs = 0L,
-                trimEndMs = safeDur,
-                mediaSourceType = mediaSourceType,
-                isAiStylized = isAiStylized
-            )
-        )
-        touchProject(projectId)
-        return id
-    }
+    ) : Long =
+        saveGeneratedMediaClipImpl(projectId, filePath, durationMs, shotType, voiceNote, locationHint, mediaSourceType, isAiStylized, insertAfterClipId)
 
     /**
      * 统一媒体导入：同时兼容系统相册视频与静态照片（照片自动转为 3.5s Ken Burns 动态片段）。
      */
-    suspend fun importExternalMedia(projectId: Long, sourceUri: Uri): Long? {
-        val mime = appContext.contentResolver.getType(sourceUri).orEmpty()
-        if (mime.startsWith("image/")) {
-            val bmp = withContext(Dispatchers.IO) {
-                PhotoMotionClipRenderer.decodeSampledBitmapFromUri(appContext, sourceUri)
-            } ?: return null
-            val renderRes = PhotoMotionClipRenderer.renderPhotoToMotionMp4Suspend(
-                context = appContext,
-                sourceBitmap = bmp,
-                style = com.cuelens.app.model.CreativeFrameStyle.ORIGINAL,
-                durationMs = 3500L
-            )
-            bmp.recycle()
-            val mp4 = renderRes.getOrNull() ?: return null
-            return saveGeneratedMediaClip(
-                projectId = projectId,
-                filePath = mp4.absolutePath,
-                durationMs = 3500L,
-                shotType = ShotType.CLOSE_UP,
-                voiceNote = "",
-                locationHint = "照片动态运镜",
-                mediaSourceType = "PHOTO_MOTION",
-                isAiStylized = false
-            )
-        }
-        return importExternalVideo(projectId, sourceUri)
-    }
+    suspend fun importExternalMedia(projectId: Long, sourceUri: Uri) : Long? =
+        importExternalMediaImpl(projectId, sourceUri)
 
     suspend fun getFactChecks(projectId: Long): List<FactCheckEntity> = dao.getFactChecks(projectId)
 
@@ -867,15 +552,30 @@ class CueRepository(context: Context) {
         touchProject(clip.projectId)
     }
 
+    /**
+     * 任务卡 01：后台视觉标签按列更新，不再「读整行 → 改字段 → 写整行」。
+     * 这样即使后台分析期间用户改了场记 / 字幕 / 裁剪，标签写入也不会把旧快照写回去。
+     */
     suspend fun updateClipVisualSemantics(clipId: Long, tagsCsv: String, embeddingCsv: String) {
-        val clip = dao.getClip(clipId) ?: return
-        dao.updateClip(clip.copy(visualTags = tagsCsv, visualEmbedding = embeddingCsv))
+        dao.updateClipVisualSemanticsById(clipId, tagsCsv, embeddingCsv)
     }
 
+    /** 任务卡 01：波形按列更新（同上，不触碰任何用户可编辑列）。 */
     suspend fun updateClipWaveform(clipId: Long, waveformJson: String) {
-        val clip = dao.getClip(clipId) ?: return
-        dao.updateClip(clip.copy(waveformJson = waveformJson))
+        dao.updateClipWaveformById(clipId, waveformJson)
     }
+
+    /** 按列更新波形，并校验素材仍属于指定项目；返回是否命中（素材已删除 / 换项目时为 false）。 */
+    suspend fun updateClipWaveformIfOwned(projectId: Long, clipId: Long, waveformJson: String): Boolean =
+        dao.updateClipWaveformIfOwned(projectId, clipId, waveformJson) > 0
+
+    /** 按列更新视觉标签与向量，并校验素材仍属于指定项目；返回是否命中。 */
+    suspend fun updateClipVisualSemanticsIfOwned(
+        projectId: Long,
+        clipId: Long,
+        tagsCsv: String,
+        embeddingCsv: String
+    ): Boolean = dao.updateClipVisualSemanticsIfOwned(projectId, clipId, tagsCsv, embeddingCsv) > 0
 
     suspend fun updateClipBookmarks(clipId: Long, bookmarksJson: String) {
         val clip = dao.getClip(clipId) ?: return
@@ -921,114 +621,45 @@ class CueRepository(context: Context) {
         touchProject(clip.projectId)
     }
 
+    /**
+     * R11：补充素材按素材 ID 扫描的受保护写入。
+     * 仅当素材仍属于 [projectId]、[filePath] / [trimStartMs] / [trimEndMs] / [durationMs] 未变且
+     * 现有脱敏框仍为 [expectedRegionsJson] 时，原子更新脱敏框与扫描记录两列（不触碰 includeInEdit、
+     * 时间线、豁免、字幕或换画面关联）。返回 false 表示素材在扫描期间已变化，旧结果不得落库。
+     */
+    suspend fun updateClipSensitiveScanIfUnchanged(
+        clipId: Long,
+        projectId: Long,
+        filePath: String,
+        trimStartMs: Long,
+        trimEndMs: Long,
+        durationMs: Long,
+        expectedRegionsJson: String,
+        regionsJson: String,
+        scanJson: String
+    ): Boolean {
+        val changed = dao.updateClipSensitiveScanIfUnchanged(
+            regionsJson = regionsJson,
+            scanJson = scanJson,
+            clipId = clipId,
+            projectId = projectId,
+            filePath = filePath,
+            trimStartMs = trimStartMs,
+            trimEndMs = trimEndMs,
+            durationMs = durationMs,
+            expectedRegionsJson = expectedRegionsJson
+        )
+        if (changed > 0) touchProject(projectId)
+        return changed > 0
+    }
+
     suspend fun getClip(clipId: Long): ClipEntity? = dao.getClip(clipId)
 
     /**
      * 在指定原片时间点把单个片段一分为二（保留同一原片引用，同步切分双语字幕/动效/音效）。
      */
-    suspend fun splitClipAt(projectId: Long, clipId: Long, splitSourceMs: Long): Long? {
-        val clip = dao.getClip(clipId) ?: return null
-        val safeStart = clip.trimStartMs.coerceIn(0L, (clip.durationMs - 500L).coerceAtLeast(0L))
-        val safeEnd = (if (clip.trimEndMs > 0L) clip.trimEndMs else clip.durationMs)
-            .coerceIn((safeStart + 500L).coerceAtMost(clip.durationMs), clip.durationMs)
-        if (safeEnd - safeStart < 1000L) return null
-        val splitPoint = splitSourceMs.coerceIn(safeStart + 500L, safeEnd - 500L)
-
-        val allClips = dao.getClipsForProject(projectId).sortedBy { it.timelineOrder }
-        val targetOrder = clip.timelineOrder
-        val shifted = allClips.filter { it.id != clipId && it.timelineOrder > targetOrder }
-            .map { it.copy(timelineOrder = it.timelineOrder + 1) }
-        if (shifted.isNotEmpty()) {
-            dao.updateClips(shifted)
-        }
-
-        val allCues = dao.getSubtitleCues(projectId).filter { it.clipId == clipId }
-        val leftCues = allCues.filter { it.startMs < splitPoint }.map { cue ->
-            cue.copy(endMs = cue.endMs.coerceAtMost(splitPoint))
-        }.filter { it.endMs > it.startMs }
-        val rightCues = allCues.filter { it.endMs > splitPoint }.map { cue ->
-            cue.copy(id = 0L, startMs = cue.startMs.coerceAtLeast(splitPoint))
-        }.filter { it.endMs > it.startMs }
-
-        val firstSubtitleZh = leftCues.firstOrNull()?.textZh ?: clip.subtitleDraft
-        val firstSubtitleEn = leftCues.firstOrNull()?.textEn ?: clip.subtitleEn
-        val secondSubtitleZh = rightCues.firstOrNull()?.textZh ?: if (leftCues.isEmpty()) clip.subtitleDraft else ""
-        val secondSubtitleEn = rightCues.firstOrNull()?.textEn ?: if (leftCues.isEmpty()) clip.subtitleEn else ""
-        // 端侧声音高光点按原片时间轴存储：以分割点归属分配到左右片段，不重复、不丢失
-        val audioHighlightState = SoundHighlightCodec.decode(clip.audioHighlightsJson)
-        val leftAudioHighlightsJson = if (audioHighlightState.events.isEmpty()) {
-            clip.audioHighlightsJson
-        } else {
-            SoundHighlightCodec.encode(audioHighlightState.copy(events = audioHighlightState.events.filter { it.midpointMs < splitPoint }))
-        }
-        val rightAudioHighlightsJson = if (audioHighlightState.events.isEmpty()) {
-            clip.audioHighlightsJson
-        } else {
-            SoundHighlightCodec.encode(audioHighlightState.copy(events = audioHighlightState.events.filter { it.midpointMs >= splitPoint }))
-        }
-
-        dao.updateClip(
-            clip.copy(
-                trimEndMs = splitPoint,
-                subtitleDraft = firstSubtitleZh,
-                subtitleEn = firstSubtitleEn,
-                audioHighlightsJson = leftAudioHighlightsJson
-            )
-        )
-
-        val rightClipId = dao.insertClip(
-            clip.copy(
-                id = 0L,
-                timelineOrder = targetOrder + 1,
-                trimStartMs = splitPoint,
-                trimEndMs = safeEnd,
-                subtitleDraft = secondSubtitleZh,
-                subtitleEn = secondSubtitleEn,
-                voiceoverText = "",
-                voiceoverPath = "",
-                transitionType = ClipTransition.NONE.name,
-                selectionReason = "${clip.selectionReason} · 分割后半段",
-                audioHighlightsJson = rightAudioHighlightsJson,
-                // 后半段继承的自动敏感框只覆盖前半段的采样结果：清空扫描记录，进入剪辑台时会重新按后半段抽帧扫描
-                sensitiveScanJson = ""
-            )
-        )
-
-        dao.clearSubtitleCuesForClip(clipId)
-        if (leftCues.isNotEmpty()) {
-            dao.insertSubtitleCues(leftCues.map { it.copy(id = 0L, projectId = projectId, clipId = clipId) })
-        }
-        if (rightCues.isNotEmpty()) {
-            dao.insertSubtitleCues(rightCues.map { it.copy(id = 0L, projectId = projectId, clipId = rightClipId) })
-        }
-
-        val leftDurMs = splitPoint - safeStart
-        val clipMotions = dao.getMotionOverlays(projectId).filter { it.clipId == clipId }
-        clipMotions.filter { it.startOffsetMs >= leftDurMs }.forEach { m ->
-            dao.deleteMotionOverlay(m.id)
-            dao.insertMotionOverlay(
-                m.copy(
-                    id = 0L,
-                    clipId = rightClipId,
-                    startOffsetMs = (m.startOffsetMs - leftDurMs).coerceAtLeast(0L)
-                )
-            )
-        }
-        val clipSfx = dao.getSfxEvents(projectId).filter { it.clipId == clipId }
-        clipSfx.filter { it.atOffsetMs >= leftDurMs }.forEach { s ->
-            dao.deleteSfxEvent(s.id)
-            dao.insertSfxEvent(
-                s.copy(
-                    id = 0L,
-                    clipId = rightClipId,
-                    atOffsetMs = (s.atOffsetMs - leftDurMs).coerceAtLeast(0L)
-                )
-            )
-        }
-
-        touchProject(projectId)
-        return rightClipId
-    }
+    suspend fun splitClipAt(projectId: Long, clipId: Long, splitSourceMs: Long) : Long? =
+        splitClipAtImpl(projectId, clipId, splitSourceMs)
 
     suspend fun saveRelayedClip(
         projectId: Long,
@@ -1061,29 +692,41 @@ class CueRepository(context: Context) {
 
     suspend fun restoreSnapshots(projectId: Long, snapshots: List<ClipEditSnapshot>) {
         if (snapshots.isEmpty()) return
-        val existing = dao.getClipsForProject(projectId)
-        val snapMap = snapshots.associateBy { it.clipId }
-        val restored = existing.map { clip ->
-            val snap = snapMap[clip.id]
-            if (snap != null) {
-                clip.copy(
-                    timelineOrder = snap.timelineOrder,
-                    includeInEdit = snap.includeInEdit,
-                    trimStartMs = snap.trimStartMs,
-                    trimEndMs = snap.trimEndMs,
-                    selectionReason = snap.selectionReason,
-                    subtitleDraft = snap.subtitleDraft,
-                    subtitleEn = snap.subtitleEn,
-                    voiceoverText = snap.voiceoverText,
-                    voiceoverPath = snap.voiceoverPath,
-                    speed = snap.speed,
-                    transitionType = snap.transitionType,
-                    volumeGain = snap.volumeGain
-                )
-            } else clip
+        editFenceMutex.withLock {
+            CueDatabase.getInstance(appContext).withTransaction {
+                val existing = dao.getClipsForProject(projectId)
+                val snapMap = snapshots.associateBy { it.clipId }
+                val restored = existing.map { clip ->
+                    val snap = snapMap[clip.id]
+                    if (snap != null) {
+                        clip.copy(
+                            timelineOrder = snap.timelineOrder,
+                            includeInEdit = snap.includeInEdit,
+                            trimStartMs = snap.trimStartMs,
+                            trimEndMs = snap.trimEndMs,
+                            selectionReason = snap.selectionReason,
+                            subtitleDraft = snap.subtitleDraft,
+                            subtitleEn = snap.subtitleEn,
+                            voiceoverText = snap.voiceoverText,
+                            voiceoverPath = snap.voiceoverPath,
+                            speed = snap.speed,
+                            transitionType = snap.transitionType,
+                            volumeGain = snap.volumeGain
+                        )
+                    } else clip
+                }
+                // 撤销/切版本/回滚若改动了字幕文本，同样视为用户行为，令在途自动听写降级为建议。
+                restored.forEachIndexed { idx, clip ->
+                    val old = existing[idx]
+                    if (old.subtitleDraft != clip.subtitleDraft || old.subtitleEn != clip.subtitleEn) {
+                        val cleared = clip.subtitleDraft.isBlank() && clip.subtitleEn.isBlank()
+                        editFenceStore.bumpSubtitleEdit(projectId, clip.id, cleared = cleared)
+                    }
+                }
+                dao.updateClips(restored)
+                touchProject(projectId)
+            }
         }
-        dao.updateClips(restored)
-        touchProject(projectId)
     }
 
     suspend fun saveCapturedClip(
@@ -1096,63 +739,96 @@ class CueRepository(context: Context) {
         lockedSlotId: Long? = null,
         thumbnailPath: String = "",
         bookmarksJson: String = "",
-        mediaSourceType: String = "CAMERA_VIDEO"
-    ): Long {
-        val existingClips = dao.getClipsForProject(projectId)
-        val slots = dao.getSlots(projectId)
+        mediaSourceType: String = "CAMERA_VIDEO",
+        holdForReview: Boolean = false
+    ) : Long =
+        saveCapturedClipImpl(projectId, filePath, durationMs, metrics, voiceNote, locationHint, lockedSlotId, thumbnailPath, bookmarksJson, mediaSourceType, holdForReview)
 
-        val lockedSlot = lockedSlotId?.let { id -> slots.firstOrNull { it.id == id } }
-        val effectiveShotType = when {
-            lockedSlot != null -> ShotType.fromNameSafe(lockedSlot.shotType)
-            voiceNote.isNotBlank() && metrics.inferredShotType == ShotType.MEDIUM -> ShotType.TALKING
-            else -> metrics.inferredShotType
-        }
+    /**
+     * 任务卡 01：受保护的补拍放置。候选校验（仍属于本项目 / 未锁定 / 未入剪）、位置校验与时间线更新
+     * 在同一事务内完成；成功后清理待预览待办，重复确认幂等，失败不改时间线也不丢待办。
+     */
+    internal suspend fun applyReshootTask(
+        task: GuidedReshoot,
+        replace: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+        candidateRange: Pair<Long, Long>? = null,
+        muteCandidate: Boolean = false
+    ): EditCommitOrchestrator.ReshootApplyOutcome = applyReshootTaskImpl(task, replace, nowMs, candidateRange, muteCandidate)
 
-        val matchedSlot = lockedSlot ?: findBestMatchingSlot(slots, effectiveShotType)
-        if (matchedSlot != null && !metrics.isLowQuality) {
-            dao.updateSlot(matchedSlot.copy(isCompleted = true))
-        }
-
-        val resolvedThumb = thumbnailPath.ifBlank {
-            withContext(Dispatchers.IO) {
-                ThumbnailManager.generateThumbnail(appContext, filePath).orEmpty()
-            }
-        }
-
-        val safeDuration = durationMs.coerceAtLeast(1000L)
-        val clipId = dao.insertClip(
-            ClipEntity(
-                projectId = projectId,
-                slotId = matchedSlot?.id,
-                filePath = filePath,
-                durationMs = safeDuration,
-                shotType = effectiveShotType.name,
-                sharpnessScore = metrics.sharpnessScore,
-                exposureScore = metrics.exposureScore,
-                stabilityScore = metrics.stabilityScore,
-                engineTag = metrics.engineTag,
-                voiceNote = voiceNote.trim(),
-                locationHint = locationHint.trim(),
-                capturedAt = System.currentTimeMillis(),
-                timelineOrder = existingClips.size,
-                includeInEdit = !metrics.isLowQuality,
-                selectionReason = if (metrics.isLowQuality) {
-                    "端侧检测画质偏低，建议重拍或手动启用"
-                } else {
-                    "待叙事编排"
-                },
-                subtitleDraft = voiceNote.trim(),
-                thumbnailPath = resolvedThumb,
-                trimStartMs = 0L,
-                trimEndMs = safeDuration,
-                bookmarksJson = bookmarksJson,
-                mediaSourceType = mediaSourceType
-            )
-        )
-
-        touchProject(projectId)
-        return clipId
+    /** 兼容旧调用：仅返回放置前后的时间线快照。 */
+    internal suspend fun placeReshoot(task: GuidedReshoot, replace: Boolean): Pair<List<ClipEntity>, List<ClipEntity>>? {
+        val outcome = applyReshootTask(task, replace)
+        return (outcome as? EditCommitOrchestrator.ReshootApplyOutcome.Applied)?.let { it.before to it.after }
     }
+
+    // ------------------------------------------------------------------
+    // 任务卡 01 · 后台分析围栏 / 迟到建议 / 录制票据 / 待预览补拍
+    // ------------------------------------------------------------------
+
+    internal suspend fun beginBackgroundAnalysis(projectId: Long, clipId: Long): BackgroundAnalysisToken =
+        beginBackgroundAnalysisImpl(projectId, clipId)
+
+    internal suspend fun commitAutoTranscription(
+        token: BackgroundAnalysisToken,
+        payload: EditCommitOrchestrator.AutoTranscriptionPayload,
+        nowMs: Long = System.currentTimeMillis()
+    ): EditCommitOrchestrator.AutoTranscriptionCommitOutcome =
+        commitAutoTranscriptionImpl(token, payload, nowMs)
+
+    internal suspend fun applyPendingTranscriptionSuggestion(
+        projectId: Long,
+        clipId: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): EditCommitOrchestrator.AutoTranscriptionCommitOutcome =
+        applyPendingTranscriptionSuggestionImpl(projectId, clipId, nowMs)
+
+    internal fun dismissPendingTranscriptionSuggestion(projectId: Long, clipId: Long): Boolean =
+        pendingSuggestionStore.remove(projectId, clipId)
+
+    internal fun getPendingTranscriptionSuggestions(projectId: Long): List<PendingTranscriptionSuggestion> =
+        pendingSuggestionStore.list(projectId)
+
+    internal suspend fun getSubtitleCuesForClip(clipId: Long): List<SubtitleCueEntity> =
+        dao.getSubtitleCuesForClip(clipId)
+
+    internal fun beginCaptureSession(
+        projectId: Long,
+        slotId: Long?,
+        reshootTaskId: String?,
+        nowMs: Long = System.currentTimeMillis()
+    ): CaptureTicket? = beginCaptureSessionImpl(projectId, slotId, reshootTaskId, nowMs)
+
+    internal suspend fun saveCapturedClipFromTicket(
+        ticket: CaptureTicket,
+        filePath: String,
+        durationMs: Long,
+        metrics: FrameMetrics,
+        voiceNote: String,
+        locationHint: String = "",
+        bookmarksJson: String = "",
+        pendingReshootTask: GuidedReshoot? = null,
+        activeProjectIdAtSave: Long?,
+        nowMs: Long = System.currentTimeMillis()
+    ): EditCommitOrchestrator.CaptureSaveOutcome = saveCapturedClipFromTicketImpl(
+        ticket, filePath, durationMs, metrics, voiceNote, locationHint, bookmarksJson,
+        pendingReshootTask, activeProjectIdAtSave, nowMs
+    )
+
+    internal fun findPendingReshoot(projectId: Long): PendingReshootRecord? = pendingReshootStore.find(projectId)
+
+    internal suspend fun updatePendingReshootInsertSlot(
+        projectId: Long,
+        taskId: String,
+        slot: ReshootInsertSlot?,
+        nowMs: Long = System.currentTimeMillis()
+    ): PendingReshootRecord? = pendingReshootStore.updateInsertSlot(projectId, taskId, slot, nowMs)
+
+    internal suspend fun clearPendingReshoot(projectId: Long, taskId: String): Boolean =
+        clearPendingReshootImpl(projectId, taskId)
+
+    internal suspend fun keepReshootAsAsset(task: GuidedReshoot, nowMs: Long = System.currentTimeMillis()) =
+        keepReshootAsAssetImpl(task, nowMs)
 
     /**
      * 从系统相册导入外部视频（如系统相机或跨设备传来的素材），自动计算端侧 CV 评分并生成缩略图。
@@ -1194,28 +870,27 @@ class CueRepository(context: Context) {
     }
 
     suspend fun updateClipVoiceNote(clipId: Long, voiceNote: String) {
-        val clip = dao.getClip(clipId) ?: return
-        val clean = voiceNote.trim()
-        val updatedType = if (clean.isNotEmpty() && clip.shotType == ShotType.MEDIUM.name) {
-            ShotType.TALKING.name
-        } else {
-            clip.shotType
-        }
-        dao.updateClip(
-            clip.copy(
-                voiceNote = clean,
-                subtitleDraft = clip.subtitleDraft.ifBlank { clean },
-                shotType = updatedType
-            )
-        )
-        if (clean.isNotEmpty()) {
-            val slots = dao.getSlots(clip.projectId)
-            val talkingSlot = slots.firstOrNull { !it.isCompleted && it.shotType == ShotType.TALKING.name }
-            if (talkingSlot != null) {
-                dao.updateSlot(talkingSlot.copy(isCompleted = true))
+        editFenceMutex.withLock {
+            val clip = dao.getClip(clipId) ?: return
+            val clean = voiceNote.trim()
+            // 任务卡 01：人工改场记（含主动清空）先递增用户修改版本，在途自动听写提交时只能降级为建议。
+            val nextSubtitleDraft = clip.subtitleDraft.ifBlank { clean }
+            editFenceStore.bumpVoiceEdit(clip.projectId, clipId, cleared = clean.isEmpty())
+            if (nextSubtitleDraft != clip.subtitleDraft) {
+                editFenceStore.bumpSubtitleEdit(clip.projectId, clipId, cleared = false)
+            }
+            CueDatabase.getInstance(appContext).withTransaction {
+                // 任务卡 02：场记只补充叙事用途（口述），不再把中景改写成 TALKING；口述目标由用户确认，
+                // 不在写场记时自动勾选 / 完成任何分镜（旧 isCompleted 字段仅作兼容缓存，不参与判断）。
+                dao.updateClip(
+                    clip.copy(
+                        voiceNote = clean,
+                        subtitleDraft = nextSubtitleDraft
+                    )
+                )
+                touchProject(clip.projectId)
             }
         }
-        touchProject(clip.projectId)
     }
 
     suspend fun updateClipInclude(clipId: Long, included: Boolean) {
@@ -1225,15 +900,24 @@ class CueRepository(context: Context) {
     }
 
     suspend fun updateClipSubtitle(clipId: Long, subtitle: String) {
-        val clip = dao.getClip(clipId) ?: return
-        dao.updateClip(clip.copy(subtitleDraft = subtitle.trim()))
-        touchProject(clip.projectId)
+        editFenceMutex.withLock {
+            val clip = dao.getClip(clipId) ?: return
+            val clean = subtitle.trim()
+            editFenceStore.bumpSubtitleEdit(clip.projectId, clipId, cleared = clean.isEmpty())
+            dao.updateClip(clip.copy(subtitleDraft = clean))
+            touchProject(clip.projectId)
+        }
     }
 
     suspend fun updateClipBilingualSubtitle(clipId: Long, zh: String, en: String) {
-        val clip = dao.getClip(clipId) ?: return
-        dao.updateClip(clip.copy(subtitleDraft = zh.trim(), subtitleEn = en.trim()))
-        touchProject(clip.projectId)
+        editFenceMutex.withLock {
+            val clip = dao.getClip(clipId) ?: return
+            val cleanZh = zh.trim()
+            val cleanEn = en.trim()
+            editFenceStore.bumpSubtitleEdit(clip.projectId, clipId, cleared = cleanZh.isEmpty() && cleanEn.isEmpty())
+            dao.updateClip(clip.copy(subtitleDraft = cleanZh, subtitleEn = cleanEn))
+            touchProject(clip.projectId)
+        }
     }
 
     suspend fun updateClipVoiceover(clipId: Long, text: String, wavPath: String) {
@@ -1284,71 +968,32 @@ class CueRepository(context: Context) {
      *   避免后台听写刷新口述事实时把画面核对依据静默清空。
      */
     suspend fun replaceFactChecks(projectId: Long, facts: List<FactCheckDraft>) {
-        val isDemoProject = dao.getProject(projectId)?.isDemoData == true
-        val incomingVisuals = facts.filter { it.sourceType == FactSourceTypes.VISUAL_OCR }
-        val carriedVisualDrafts = if (incomingVisuals.isEmpty()) {
-            val clipIds = dao.getClipsForProject(projectId).map { it.id }.toSet()
-            dao.getFactChecks(projectId)
-                .filter {
-                    it.sourceType == FactSourceTypes.VISUAL_OCR &&
-                        (it.sourceClipId == null || it.sourceClipId in clipIds)
-                }
-                .map {
-                    FactCheckDraft(
-                        category = FactCategory.fromNameSafe(it.category),
-                        label = it.label,
-                        extractedValue = it.valueText,
-                        sourceClipId = it.sourceClipId,
-                        sourceType = it.sourceType
-                    )
-                }
-        } else {
-            emptyList()
-        }
-        val merged = (facts + carriedVisualDrafts).distinctBy {
-            "${it.sourceType}:${it.category.name}:${it.extractedValue}"
-        }
-        val rows = FactConflictEngine.buildRows(
-            voiceFacts = merged.filter { it.sourceType != FactSourceTypes.VISUAL_OCR }.map { it.toFactInput() },
-            visualFacts = merged.filter { it.sourceType == FactSourceTypes.VISUAL_OCR }.map { it.toFactInput() }
-        )
-        dao.clearFactChecks(projectId)
-        if (rows.isNotEmpty()) {
-            dao.insertFactChecks(
-                rows.map { row ->
-                    // 演示工程重新离线编排后，新抽取的事实仍显式保留“演示数据”前缀。
-                    val label = if (isDemoProject && !row.label.startsWith("演示数据")) {
-                        "演示数据 · ${row.label}"
-                    } else {
-                        row.label
-                    }
-                    FactCheckEntity(
-                        projectId = projectId,
-                        category = row.category.name,
-                        label = label,
-                        valueText = row.valueText,
-                        verified = false,
-                        sourceClipId = row.sourceClipId,
-                        sourceType = row.sourceType,
-                        conflictState = row.conflictState.name,
-                        conflictVoiceValue = row.conflictVoiceValue,
-                        conflictVisualValue = row.conflictVisualValue,
-                        conflictVisualClipId = row.conflictVisualClipId,
-                        conflictReason = row.conflictReason
-                    )
-                }
-            )
-        }
+        replaceFactChecksImpl(projectId, facts)
     }
 
     suspend fun updateClipBatch(clips: List<ClipEntity>) {
-        val existing = clips.filter { it.id > 0L }
-        val newlySplit = clips.filter { it.id == 0L }
-        if (existing.isNotEmpty()) {
-            dao.updateClips(existing)
+        editFenceMutex.withLock {
+            CueDatabase.getInstance(appContext).withTransaction {
+                val existing = clips.filter { it.id > 0L }
+                val newlySplit = clips.filter { it.id == 0L }
+                existing.forEach { incoming ->
+                    val old = dao.getClip(incoming.id) ?: return@forEach
+                    if (old.projectId != incoming.projectId) return@forEach
+                    if (old.subtitleDraft != incoming.subtitleDraft || old.subtitleEn != incoming.subtitleEn) {
+                        val cleared = incoming.subtitleDraft.isBlank() && incoming.subtitleEn.isBlank()
+                        editFenceStore.bumpSubtitleEdit(incoming.projectId, incoming.id, cleared = cleared)
+                    }
+                    if (old.voiceNote != incoming.voiceNote) {
+                        editFenceStore.bumpVoiceEdit(incoming.projectId, incoming.id, cleared = incoming.voiceNote.isBlank())
+                    }
+                }
+                if (existing.isNotEmpty()) {
+                    dao.updateClips(existing)
+                }
+                newlySplit.forEach { dao.insertClip(it) }
+                clips.firstOrNull()?.let { touchProject(it.projectId) }
+            }
         }
-        newlySplit.forEach { dao.insertClip(it) }
-        clips.firstOrNull()?.let { touchProject(it.projectId) }
     }
 
     suspend fun updateClipTrim(clipId: Long, startMs: Long, endMs: Long) {
@@ -1409,10 +1054,57 @@ class CueRepository(context: Context) {
     }
 
     suspend fun deleteClip(clipId: Long) {
-        val clip = dao.getClip(clipId)
-        dao.deleteClip(clipId)
-        if (clip != null) {
-            touchProject(clip.projectId)
+        var cleanupProjectId: Long? = null
+        var droppedFactIds: List<Long> = emptyList()
+        var remainingClipsForGoals: List<ClipEntity> = emptyList()
+        var deletedFilePath: String? = null
+        editFenceMutex.withLock {
+            CueDatabase.getInstance(appContext).withTransaction {
+                val clip = dao.getClip(clipId)
+                dao.deleteClip(clipId)
+                if (clip != null) {
+                    deletedFilePath = clip.filePath
+                    val projectId = clip.projectId
+                    cleanupProjectId = projectId
+                    val remainingClips = dao.getClipsForProject(projectId)
+                    remainingClipsForGoals = remainingClips
+                    val facts = dao.getFactChecks(projectId)
+                    // 任务卡 01：删除来源片段时清理其自动事实（口述/画面 OCR），保留人工修正行与其它片段事实。
+                    val kept = facts.filter { it.sourceType == FactSourceTypes.MANUAL || it.sourceClipId != clipId }
+                    droppedFactIds = facts.filter { row -> kept.none { it.id == row.id } }.map { it.id }
+                    if (kept.size != facts.size) {
+                        dao.clearFactChecks(projectId)
+                        if (kept.isNotEmpty()) dao.insertFactChecks(kept)
+                    }
+                    val project = dao.getProject(projectId)
+                    val now = System.currentTimeMillis()
+                    if (project != null) {
+                        // 跨片段账本联动：仅保留仍成立的裁决；与被删片段的旧裁决自动失效。
+                        val ledger = FactLedgerEngine.retainAdjudicationsFor(project.factLedgerJson, kept, remainingClips)
+                        dao.updateProject(project.copy(factLedgerJson = ledger, updatedAt = now))
+                    }
+                }
+            }
+            cleanupProjectId?.let { pid ->
+                editFenceStore.clearClip(pid, clipId)
+                pendingSuggestionStore.removeForClip(pid, clipId)
+                pendingReshootStore.removeForCandidateClip(pid, clipId)
+                factManualGuardStore.removeIds(pid, droppedFactIds)
+                // 任务卡 02：按来源清理已不存在素材的目标关联 / 用途确认 / 已移除候选（共享同一源文件的副本不受影响）。
+                pruneShotGoalStateAfterDelete(pid, remainingClipsForGoals)
+                // 任务卡 04：被删的是补充画面引用或原话来源时，对应原话↔候选关联失效；只删关联记录，不动共享源文件。
+                quoteAssociationStore.removeForClip(pid, clipId)
+                // 任务卡 07：被删片段作为主片或补充画面被引用时，对应换画面关联一并清理；只删关联记录，不动任何源文件。
+                pictureReplacementStore.removeForClip(pid, clipId)
+            }
+        }
+        // 任务卡 05：该源文件已没有任何片段引用时，清理其稳定区间轻量元数据（只删元数据，不动源文件）。
+        val deletedPath = deletedFilePath
+        if (!deletedPath.isNullOrBlank()) {
+            val stillReferenced = runCatching { dao.getAllClipsOnce().any { it.filePath == deletedPath } }.getOrDefault(true)
+            if (!stillReferenced) {
+                runCatching { stableRangeStore.remove(deletedPath) }
+            }
         }
     }
 
@@ -1603,6 +1295,15 @@ class CueRepository(context: Context) {
     }
 
     /**
+     * 保存跨片段事实一致性账本的用户裁决 JSON（[com.cuelens.app.factledger.FactLedgerCodec] 编解码）；
+     * 传空串即清空全部跨片段裁决。只写项目级账本字段，不改写任何事实核对行。
+     */
+    suspend fun updateProjectFactLedger(projectId: Long, factLedgerJson: String) {
+        val project = dao.getProject(projectId) ?: return
+        dao.updateProject(project.copy(factLedgerJson = factLedgerJson, updatedAt = System.currentTimeMillis()))
+    }
+
+    /**
      * 保存项目级多机位对齐状态 JSON（[com.cuelens.app.multicam.MulticamCodec] 编解码）。
      * 传空串表示清除该项目的对齐结果。
      */
@@ -1677,61 +1378,7 @@ class CueRepository(context: Context) {
         facts: List<FactCheckDraft>,
         engineLabel: String
     ) {
-        val existing = dao.getClipsForProject(projectId)
-        val beatMap = beats.associateBy { it.clipId }
-        val updated = existing.mapIndexed { idx, clip ->
-            val beat = beatMap[clip.id]
-            if (beat != null) {
-                val resolvedStart = beat.trimStartMs.coerceIn(0L, (clip.durationMs - 500L).coerceAtLeast(0L))
-                val rawEnd = if (beat.trimEndMs > 0L) beat.trimEndMs else clip.durationMs
-                val resolvedEnd = rawEnd.coerceIn((resolvedStart + 500L).coerceAtMost(clip.durationMs), clip.durationMs)
-                clip.copy(
-                    timelineOrder = beat.orderIndex,
-                    includeInEdit = beat.included,
-                    selectionReason = beat.reason,
-                    subtitleDraft = beat.subtitleDraft,
-                    trimStartMs = resolvedStart,
-                    trimEndMs = resolvedEnd
-                )
-            } else {
-                clip.copy(timelineOrder = beats.size + idx)
-            }
-        }
-        dao.updateClips(updated)
-
-        // 重新编排时保留用户已经核对/修订的事实，避免反馈与核对进度被清空。
-        val existingFacts = dao.getFactChecks(projectId)
-        val project = dao.getProject(projectId) ?: return
-        val isDemoProject = project.isDemoData
-        val retainedFacts = facts.map { draft ->
-            val old = existingFacts.firstOrNull {
-                it.category == draft.category.name && it.valueText == draft.extractedValue
-            }
-            val label = when {
-                isDemoProject && old?.label?.startsWith("演示数据") == true -> old.label
-                isDemoProject && !draft.label.startsWith("演示数据") -> "演示数据 · ${draft.label}"
-                else -> draft.label
-            }
-            old?.copy(label = label, sourceClipId = draft.sourceClipId, sourceType = draft.sourceType)
-                ?: FactCheckEntity(
-                    projectId = projectId,
-                    category = draft.category.name,
-                    label = label,
-                    valueText = draft.extractedValue,
-                    verified = false,
-                    sourceClipId = draft.sourceClipId,
-                    sourceType = draft.sourceType
-                )
-        }
-        dao.clearFactChecks(projectId)
-        if (retainedFacts.isNotEmpty()) dao.insertFactChecks(retainedFacts)
-
-        dao.updateProject(
-            project.copy(
-                updatedAt = System.currentTimeMillis(),
-                lastPlanEngine = engineLabel
-            )
-        )
+        applyNarrativePlanImpl(projectId, beats, facts, engineLabel)
     }
 
     /**
@@ -1739,22 +1386,48 @@ class CueRepository(context: Context) {
      * 待裁决冲突不得被直接勾选为已核对；无法判断始终保持未核对。
      */
     suspend fun updateFactCheck(fact: FactCheckEntity) {
-        val existing = dao.getFactCheck(fact.id)
-        val guarded = FactConflictEngine.guardUpdate(
-            existing = existing?.toFactRecord(),
-            incoming = fact.toFactRecord()
-        )
-        val safe = fact.copy(
-            valueText = guarded.valueText,
-            verified = guarded.verified,
-            conflictState = guarded.conflictState.name,
-            conflictVoiceValue = guarded.conflictVoiceValue,
-            conflictVisualValue = guarded.conflictVisualValue,
-            conflictVisualClipId = guarded.conflictVisualClipId,
-            conflictReason = guarded.conflictReason
-        )
-        dao.updateFactCheck(safe)
-        touchProject(safe.projectId)
+        CueDatabase.getInstance(appContext).withTransaction {
+            val existing = dao.getFactCheck(fact.id) ?: return@withTransaction
+            val guarded = FactConflictEngine.guardUpdate(
+                existing = existing.toFactRecord(),
+                incoming = fact.toFactRecord()
+            )
+            val existingState = FactConflictState.fromNameSafe(existing.conflictState)
+            val incomingState = FactConflictState.fromNameSafe(fact.conflictState)
+            val textEdited = guarded.valueText.trim() != existing.valueText.trim()
+            val isAdjudicationCall = existingState.isConflict && incomingState.isAdjudicated
+            val markManual = textEdited && !isAdjudicationCall && existing.sourceType != FactSourceTypes.MANUAL
+            var safe = fact.copy(
+                valueText = guarded.valueText,
+                verified = guarded.verified,
+                conflictState = guarded.conflictState.name,
+                conflictVoiceValue = guarded.conflictVoiceValue,
+                conflictVisualValue = guarded.conflictVisualValue,
+                conflictVisualClipId = guarded.conflictVisualClipId,
+                conflictReason = guarded.conflictReason
+            )
+            if (markManual) {
+                // 任务卡 01：用户改写事实文本 → 标记为人工修正并记录原始草稿守卫，后续自动抽取保留手改文本、不复活旧草稿。
+                ManualFactGuard.fromExisting(existing)?.let { factManualGuardStore.save(it) }
+                safe = safe.copy(
+                    sourceType = FactSourceTypes.MANUAL,
+                    conflictState = FactConflictState.NONE.name,
+                    conflictVoiceValue = "",
+                    conflictVisualValue = "",
+                    conflictVisualClipId = null,
+                    conflictReason = ""
+                )
+            }
+            dao.updateFactCheck(safe)
+            val project = dao.getProject(safe.projectId)
+            if (project != null) {
+                val rows = dao.getFactChecks(safe.projectId)
+                val clips = dao.getClipsForProject(safe.projectId)
+                // 跨片段账本联动：事实原文 / 来源变化后，只保留仍能对上现行冲突的裁决。
+                val ledger = FactLedgerEngine.retainAdjudicationsFor(project.factLedgerJson, rows, clips)
+                dao.updateProject(project.copy(factLedgerJson = ledger, updatedAt = System.currentTimeMillis()))
+            }
+        }
     }
 
     suspend fun updateLastExportPath(projectId: Long, path: String) {
@@ -1839,90 +1512,27 @@ class CueRepository(context: Context) {
                 )
             }
         )
+        // 任务卡 02：槽位重建后按「原顺序 + 目标类型」把用户已确认的目标关联迁移到新槽位 id。
+        remapShotGoalStateAfterSlotReplace(projectId, existing, dao.getSlots(projectId))
         touchProject(projectId)
     }
 
-    fun loadVlmConfig(): VlmConfig {
-        val rawEnc = prefs.getString("vlm_api_key_enc", null)
-        val rawPlain = prefs.getString("vlm_api_key", "") ?: ""
-        val apiKey = when {
-            !rawEnc.isNullOrEmpty() -> AndroidKeystoreApiKeyCipher.decrypt(rawEnc) ?: rawPlain
-            rawPlain.isNotEmpty() -> {
-                // 旧版明文自动尝试原地迁移为 Android Keystore AES-256-GCM 密文
-                val migrated = AndroidKeystoreApiKeyCipher.encrypt(rawPlain)
-                if (!migrated.isNullOrEmpty()) {
-                    prefs.edit()
-                        .putString("vlm_api_key_enc", migrated)
-                        .putBoolean("vlm_api_key_encrypted_flag", true)
-                        .remove("vlm_api_key")
-                        .apply()
-                }
-                rawPlain
-            }
-            else -> ""
-        }
-        return VlmConfig(
-            baseUrl = prefs.getString("vlm_base_url", "https://open.bigmodel.cn/api/paas/v4")
-                ?: "https://open.bigmodel.cn/api/paas/v4",
-            apiKey = apiKey,
-            model = prefs.getString("vlm_model", "glm-4v-flash") ?: "glm-4v-flash",
-            earphoneHintsEnabled = prefs.getBoolean("earphone_hints_enabled", false),
-            aiDisclosureEnabled = prefs.getBoolean("ai_disclosure_enabled", true),
-            themeMode = ThemeMode.fromNameSafe(prefs.getString("theme_mode", ThemeMode.SYSTEM.name)),
-            aiLiveDirectorEnabled = prefs.getBoolean("ai_live_director_enabled", true),
-            voiceEnhanceDspEnabled = prefs.getBoolean("voice_enhance_dsp_enabled", false),
-            soundHighlightEnabled = prefs.getBoolean("sound_highlight_enabled", true),
-            sensitiveRedactionEnabled = prefs.getBoolean("sensitive_redaction_enabled", true),
-            voiceCommandEnabled = prefs.getBoolean("voice_command_enabled", true),
-            edgeNarrativeModelEnabled = prefs.getBoolean("edge_narrative_model_enabled", true)
-        )
-    }
+    fun loadVlmConfig() : VlmConfig =
+        loadVlmConfigImpl()
 
     fun saveVlmConfig(config: VlmConfig) {
-        val trimmedKey = config.apiKey.trim()
-        val editor = prefs.edit()
-            .putString("vlm_base_url", config.baseUrl.trim())
-            .putString("vlm_model", config.model.trim().ifEmpty { "glm-4v-flash" })
-            .putBoolean("earphone_hints_enabled", config.earphoneHintsEnabled)
-            .putBoolean("ai_disclosure_enabled", config.aiDisclosureEnabled)
-            .putString("theme_mode", config.themeMode.name)
-            .putBoolean("ai_live_director_enabled", config.aiLiveDirectorEnabled)
-            .putBoolean("voice_enhance_dsp_enabled", config.voiceEnhanceDspEnabled)
-            .putBoolean("sound_highlight_enabled", config.soundHighlightEnabled)
-            .putBoolean("sensitive_redaction_enabled", config.sensitiveRedactionEnabled)
-            .putBoolean("voice_command_enabled", config.voiceCommandEnabled)
-            .putBoolean("edge_narrative_model_enabled", config.edgeNarrativeModelEnabled)
-        if (trimmedKey.isEmpty()) {
-            editor.remove("vlm_api_key_enc")
-                .remove("vlm_api_key")
-                .putBoolean("vlm_api_key_encrypted_flag", false)
-        } else {
-            val encrypted = AndroidKeystoreApiKeyCipher.encrypt(trimmedKey)
-            if (!encrypted.isNullOrEmpty()) {
-                editor.putString("vlm_api_key_enc", encrypted)
-                    .putBoolean("vlm_api_key_encrypted_flag", true)
-                    .remove("vlm_api_key")
-            } else {
-                // 设备 Keystore 不可用时安全降级并如实标记未加密
-                editor.putString("vlm_api_key", trimmedKey)
-                    .remove("vlm_api_key_enc")
-                    .putBoolean("vlm_api_key_encrypted_flag", false)
-            }
-        }
-        editor.apply()
+        saveVlmConfigImpl(config)
     }
 
     /** 当前保存的 API Key 是否已通过 Android Keystore AES-256-GCM 加密。 */
-    fun isApiKeyEncrypted(): Boolean =
-        prefs.getBoolean("vlm_api_key_encrypted_flag", false) &&
-            !prefs.getString("vlm_api_key_enc", null).isNullOrEmpty()
-
-    private suspend fun touchProject(projectId: Long) {
+    fun isApiKeyEncrypted() : Boolean =
+        isApiKeyEncryptedImpl()
+    internal suspend fun touchProject(projectId: Long) {
         val project = dao.getProject(projectId) ?: return
         dao.updateProject(project.copy(updatedAt = System.currentTimeMillis()))
     }
 
-    private fun findBestMatchingSlot(
+    internal fun findBestMatchingSlot(
         slots: List<ShotSlotEntity>,
         shotType: ShotType
     ): ShotSlotEntity? {
@@ -1930,55 +1540,9 @@ class CueRepository(context: Context) {
             ?: slots.firstOrNull { !it.isCompleted }
     }
 
-    private fun buildDefaultSlots(projectId: Long, template: SceneTemplate): List<ShotSlotEntity> {
-        val specs: List<Triple<String, ShotType, String>> = when (template) {
-            SceneTemplate.FOOD_EXPLORE -> listOf(
-                Triple("门头与街道远景", ShotType.WIDE, "拍清楚店铺招牌与周边街道氛围（3~5秒）"),
-                Triple("推门/入座转场", ShotType.TRANSITION, "推门或举杯遮挡移开，做进店视觉转场"),
-                Triple("店内环境与座位", ShotType.MEDIUM, "交代装修风格、灯光与桌边取景"),
-                Triple("菜品/饮品特写", ShotType.CLOSE_UP, "靠近拍纹理、拉丝或气泡，注意防抖"),
-                Triple("现场真实评价口述", ShotType.TALKING, "随口说说味道、价格与推荐理由（5秒即可）")
-            )
-
-            SceneTemplate.CITY_TRAVEL -> listOf(
-                Triple("抵达地标全景", ShotType.WIDE, "横移或固定 4 秒展示目的地开阔场景"),
-                Triple("街头行走转场", ShotType.TRANSITION, "低角度脚步或路牌切过画面做转场"),
-                Triple("沿途人物与互动", ShotType.INTERACTION, "拍同伴指路、打卡或自然交流瞬间"),
-                Triple("城市风物小细节", ShotType.CLOSE_UP, "招牌、门票、光影树叶等局部特写"),
-                Triple("旅途此刻感受口述", ShotType.TALKING, "录一句当时最想记住的心情或小插曲")
-            )
-
-            SceneTemplate.CAMPUS_EVENT -> listOf(
-                Triple("场地全景氛围", ShotType.WIDE, "交代活动现场规模、舞台或海报背景"),
-                Triple("准备/幕后花絮", ShotType.MEDIUM, "中景记录道具准备、候场或签到过程"),
-                Triple("高光时刻特写", ShotType.CLOSE_UP, "聚焦手部操作、舞台细节或作品亮点"),
-                Triple("伙伴欢呼互动", ShotType.INTERACTION, "拍下现场观众反应或同伴击掌瞬间"),
-                Triple("活动感想场记", ShotType.TALKING, "口述一句今天最大的收获或有趣细节")
-            )
-
-            SceneTemplate.CUSTOM -> listOf(
-                Triple("开篇环境建立", ShotType.WIDE, "用远景交代你在哪里、发生了什么"),
-                Triple("动作衔接转场", ShotType.TRANSITION, "拍一段自然位移镜头承接下文"),
-                Triple("核心主体中景", ShotType.MEDIUM, "稳定记录主角或关键事件过程"),
-                Triple("关键细节特写", ShotType.CLOSE_UP, "靠近捕捉质感、文字或情绪细节"),
-                Triple("个人观点口述", ShotType.TALKING, "补充一句真实想法，防止后期千篇一律")
-            )
-        }
-
-        return specs.mapIndexed { index, (title, type, guidance) ->
-            ShotSlotEntity(
-                projectId = projectId,
-                orderIndex = index,
-                title = title,
-                shotType = type.name,
-                guidance = guidance,
-                isCompleted = false
-            )
-        }
-    }
 }
 
-private fun FactCheckDraft.toFactInput(): FactInput = FactInput(
+internal fun FactCheckDraft.toFactInput(): FactInput = FactInput(
     category = category,
     value = extractedValue,
     sourceType = sourceType,
@@ -1986,7 +1550,7 @@ private fun FactCheckDraft.toFactInput(): FactInput = FactInput(
     label = label
 )
 
-private fun FactCheckEntity.toFactRecord(): FactRecord = FactRecord(
+internal fun FactCheckEntity.toFactRecord(): FactRecord = FactRecord(
     valueText = valueText,
     verified = verified,
     conflictState = FactConflictState.fromNameSafe(conflictState),

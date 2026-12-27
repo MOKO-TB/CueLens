@@ -18,6 +18,8 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -259,62 +261,75 @@ fun SensitiveRedactionCard(
             )
         }
 
-        // 手动框模板引导（四类）
-        Spacer(modifier = Modifier.height(CueDimens.spaceSm))
+        val details = rememberSaveable { mutableStateOf(false) }
         Text(
-            text = "手动框模板引导（漏检时使用：进入手动脱敏编辑 → 点选类别 → 在预览画面点按目标位置放置）",
-            fontSize = CueTypography.captionSize,
-            lineHeight = CueTypography.captionLine,
-            fontWeight = FontWeight.SemiBold,
+            text = "离线检测不识别文字，可能漏检或误报。请回看画面，必要时手动补框。",
+            fontSize = CueTypography.noteSize,
+            lineHeight = CueTypography.noteLine,
             color = CueColors.InkPrimary
         )
-        Spacer(modifier = Modifier.height(CueDimens.spaceXs))
-        SensitiveCategory.entries.forEach { category ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 2.dp),
-                verticalAlignment = Alignment.Top
-            ) {
-                Text(
-                    text = "${category.displayName}　",
-                    fontSize = CueTypography.noteSize,
-                    lineHeight = CueTypography.noteLine,
-                    fontWeight = FontWeight.SemiBold,
-                    color = sensitiveCategoryStatus(category).content
-                )
-                Text(
-                    text = category.templateHint,
-                    fontSize = CueTypography.noteSize,
-                    lineHeight = CueTypography.noteLine,
-                    color = CueColors.InkSecondary,
-                    modifier = Modifier.weight(1f)
-                )
+        CueTextAction(
+            text = if (details.value) "收起说明" else "查看补框方法与检测限制",
+            onClick = { details.value = !details.value }
+        )
+        if (details.value) {
+            // 手动框模板引导（四类）
+            Spacer(modifier = Modifier.height(CueDimens.spaceSm))
+            Text(
+                text = "手动框模板引导（漏检时使用：进入手动脱敏编辑 → 点选类别 → 在预览画面点按目标位置放置）",
+                fontSize = CueTypography.captionSize,
+                lineHeight = CueTypography.captionLine,
+                fontWeight = FontWeight.SemiBold,
+                color = CueColors.InkPrimary
+            )
+            Spacer(modifier = Modifier.height(CueDimens.spaceXs))
+            SensitiveCategory.entries.forEach { category ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Text(
+                        text = "${category.displayName}　",
+                        fontSize = CueTypography.noteSize,
+                        lineHeight = CueTypography.noteLine,
+                        fontWeight = FontWeight.SemiBold,
+                        color = sensitiveCategoryStatus(category).content
+                    )
+                    Text(
+                        text = category.templateHint,
+                        fontSize = CueTypography.noteSize,
+                        lineHeight = CueTypography.noteLine,
+                        color = CueColors.InkSecondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
-        }
 
-        // 如实标注：引擎、离线 OCR 探测结论、许可与能力边界
-        Spacer(modifier = Modifier.height(CueDimens.spaceXs))
-        Text(
-            text = "引擎：${SensitiveCapabilityProbe.ENGINE_LABEL}。${SensitiveCapabilityProbe.MODEL_PROBE_NOTE}",
-            fontSize = CueTypography.noteSize,
-            lineHeight = CueTypography.noteLine,
-            color = CueColors.InkSecondary
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = SensitiveCapabilityProbe.BOUNDARY_NOTE,
-            fontSize = CueTypography.noteSize,
-            lineHeight = CueTypography.noteLine,
-            color = CueColors.InkSecondary
-        )
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = SensitiveCapabilityProbe.LICENSE_NOTE,
-            fontSize = CueTypography.noteSize,
-            lineHeight = CueTypography.noteLine,
-            color = CueColors.InkSecondary
-        )
+            // 如实标注：引擎、离线 OCR 探测结论、许可与能力边界
+            Spacer(modifier = Modifier.height(CueDimens.spaceXs))
+            Text(
+                text = "引擎：${SensitiveCapabilityProbe.ENGINE_LABEL}。${SensitiveCapabilityProbe.MODEL_PROBE_NOTE}",
+                fontSize = CueTypography.noteSize,
+                lineHeight = CueTypography.noteLine,
+                color = CueColors.InkSecondary
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = SensitiveCapabilityProbe.BOUNDARY_NOTE,
+                fontSize = CueTypography.noteSize,
+                lineHeight = CueTypography.noteLine,
+                color = CueColors.InkSecondary
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = SensitiveCapabilityProbe.LICENSE_NOTE,
+                fontSize = CueTypography.noteSize,
+                lineHeight = CueTypography.noteLine,
+                color = CueColors.InkSecondary
+            )
+        }
     }
 }
 

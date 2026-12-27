@@ -45,6 +45,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.cuelens.app.data.CreationReceiptFileExporter
+import com.cuelens.app.data.ReceiptKeystoreSigner
+import com.cuelens.app.journey.CreatorJourneyInput
+import com.cuelens.app.journey.JourneyLocator
 import com.cuelens.app.receipt.CreationReceipt
 import com.cuelens.app.receipt.CreationReceiptBuilder
 import com.cuelens.app.receipt.CreationReceiptFormatter
@@ -53,6 +56,9 @@ import com.cuelens.app.receipt.CreationReceiptRequest
 import com.cuelens.app.receipt.ReceiptChapterItem
 import com.cuelens.app.receipt.ReceiptDigestStatus
 import com.cuelens.app.receipt.ReceiptFactItem
+import com.cuelens.app.receipt.ReceiptFullVerificationResult
+import com.cuelens.app.receipt.ReceiptSignatureStatus
+import com.cuelens.app.receipt.ReceiptSignatureVerifier
 import com.cuelens.app.receipt.ReceiptSourceItem
 import com.cuelens.app.ui.components.CueAlertDialog
 import com.cuelens.app.ui.components.CueChoiceChips
@@ -62,6 +68,7 @@ import com.cuelens.app.ui.components.CueSecondaryButton
 import com.cuelens.app.ui.components.CueStatusBanner
 import com.cuelens.app.ui.components.CueTag
 import com.cuelens.app.ui.components.CueTextAction
+import com.cuelens.app.ui.components.CueTextField
 import com.cuelens.app.ui.components.CreationReceiptStickerRenderer
 import com.cuelens.app.ui.components.StudioCard
 import com.cuelens.app.ui.theme.CueColors
@@ -75,14 +82,18 @@ import kotlinx.coroutines.withContext
 private enum class CreationReceiptTab(val displayName: String) {
     OVERVIEW("概览"),
     EVIDENCE("素材与事实"),
-    AI_EXPORT("AI 与核验")
+    AI_EXPORT("AI 与核验"),
+    VERIFY("验签")
 }
 
 /**
  * 「可验证创作回执 / 成片数据护照」弹窗：
- * - 打开时在 IO 线程即时计算源素材与成片文件的整文件 SHA-256，并由纯 Kotlin [CreationReceiptBuilder] 生成回执；
- * - 展示回执编号、内容摘要哈希、项目与成片摘要、源素材清单、AI 参与与声明（沿用透明度面板真实引擎标签）、
+ * - 打开时在 IO 线程即时计算源素材与成片文件的整文件 SHA-256，并由纯 Kotlin [CreationReceiptBuilder] 生成回执，
+ *   并经 [ReceiptKeystoreSigner]（Android Keystore ECDSA P-256，硬件支持优先）对「回执编号 + contentHash」签名；
+ *   Keystore 不可用时安全降级，回执如实标注未签名及原因；
+ * - 展示回执编号、内容摘要哈希、数字签名状态与公钥指纹、项目与成片摘要、源素材清单、AI 参与与声明、
  *   已核对 / 未核对事实、章节时间戳、配乐与来源、MP4 元数据写入状态与核验方式；
+ * - 「验签」页签：对粘贴的回执 JSON 离线校验内容哈希 + 数字签名 + 公钥指纹（兼容旧版无签名回执），显示逐项结论与失败原因；
  * - 支持复制编号 / 易读文本 / JSON、导出 JSON + TXT + Markdown + 可打印 HTML、保存编号贴纸到相册；
  * - 沿用 CueDesign / CueComponents，不联网。
  */
@@ -95,24 +106,33 @@ fun CreationReceiptDialog(
     onShareFile: (String, String) -> Intent?,
     onSaveSticker: (Bitmap, String) -> Unit,
     onDismissMessage: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** R17：创作过程与成果展示（只读输入；为 null 时不显示入口，不影响回执本身与签名格式）。 */
+    journeyInput: CreatorJourneyInput? = null,
+    /** R17：点击有效条目定位来源；返回 true 表示已定位（弹窗可关闭），false 表示现场无法定位。 */
+    onJourneyLocate: (JourneyLocator) -> Boolean = { false }
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var receipt by remember { mutableStateOf<CreationReceipt?>(null) }
+    var showJourney by remember { mutableStateOf(false) }
     var isBuilding by remember { mutableStateOf(true) }
     var buildError by remember { mutableStateOf<String?>(null) }
     var tab by remember { mutableStateOf(CreationReceiptTab.OVERVIEW) }
     var localTip by remember { mutableStateOf<String?>(null) }
     var localTipStatus by remember { mutableStateOf(CueStatus.SUCCESS) }
     var savingSticker by remember { mutableStateOf(false) }
+    // 验签页签状态（提升到弹窗层，切换页签不丢失输入与结果）
+    var verifyInput by remember { mutableStateOf("") }
+    var verifyResult by remember { mutableStateOf<ReceiptFullVerificationResult?>(null) }
+    var verifying by remember { mutableStateOf(false) }
 
     LaunchedEffect(request) {
         isBuilding = true
         buildError = null
         receipt = null
         val result = withContext(Dispatchers.IO) {
-            runCatching { CreationReceiptBuilder.assemble(request) }
+            runCatching { CreationReceiptBuilder.assemble(request, signer = ReceiptKeystoreSigner.signer()) }
         }
         result.onSuccess {
             receipt = it
@@ -163,7 +183,7 @@ fun CreationReceiptDialog(
         title = {
             CueDialogTitle(
                 title = "可验证创作回执 / 成片数据护照",
-                subtitle = "端侧计算素材与成片 SHA-256；JSON 可校验，HTML 可打印"
+                subtitle = "端侧 SHA-256 + Keystore 数字签名；JSON 可离线验签，HTML 可打印"
             )
         },
         text = {
@@ -221,6 +241,14 @@ fun CreationReceiptDialog(
                             onCopyReceiptNo = { copyText("回执编号", r.receiptNo) }
                         )
 
+                        // R17：从回执进入「创作过程与成果展示」（只读汇总；匿名样例不改回执格式、不冒充签名原件）
+                        if (journeyInput != null) {
+                            CreatorJourneyEntryCard(
+                                onOpen = { showJourney = true },
+                                hint = "沿一条真实原句回看创作意图、拍摄、选材、补拍、保留原声、用户决策与最终结果；只读汇总，与签名回执分开、不改回执格式。"
+                            )
+                        }
+
                         localTip?.let { tip ->
                             CueStatusBanner(message = tip, status = localTipStatus)
                         }
@@ -238,13 +266,54 @@ fun CreationReceiptDialog(
                             selected = tab,
                             onSelect = { tab = it },
                             label = { it.displayName },
-                            columns = 3,
+                            columns = 2,
                             modifier = Modifier.fillMaxWidth()
                         )
 
                         when (tab) {
                             CreationReceiptTab.OVERVIEW -> ReceiptOverviewTab(r)
                             CreationReceiptTab.EVIDENCE -> ReceiptEvidenceTab(r)
+                            CreationReceiptTab.VERIFY -> ReceiptVerifyTab(
+                                currentReceiptJson = { CreationReceiptJson.formatJson(r) },
+                                input = verifyInput,
+                                onInputChange = { verifyInput = it },
+                                result = verifyResult,
+                                verifying = verifying,
+                                onVerify = { text ->
+                                    if (!verifying) {
+                                        verifying = true
+                                        scope.launch {
+                                            val outcome = withContext(Dispatchers.Default) {
+                                                runCatching { ReceiptSignatureVerifier.verify(text) }.getOrNull()
+                                            }
+                                            verifyResult = outcome
+                                            verifying = false
+                                            if (outcome == null) {
+                                                localTipStatus = CueStatus.ERROR
+                                                localTip = "验签执行失败：输入可能不是合法的回执 JSON"
+                                            }
+                                        }
+                                    }
+                                },
+                                onClear = {
+                                    verifyInput = ""
+                                    verifyResult = null
+                                },
+                                onPasteClipboard = {
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }
+                                        ?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                    if (text.isBlank()) {
+                                        localTipStatus = CueStatus.WARNING
+                                        localTip = "剪贴板为空或不含文本"
+                                    } else {
+                                        verifyInput = text
+                                        verifyResult = null
+                                        localTipStatus = CueStatus.SUCCESS
+                                        localTip = "已粘贴剪贴板文本（${text.length} 字符），点击「开始验签」校验"
+                                    }
+                                }
+                            )
                             CreationReceiptTab.AI_EXPORT -> ReceiptAiAndExportTab(
                                 receipt = r,
                                 exportedFiles = exportedFiles,
@@ -295,6 +364,18 @@ fun CreationReceiptDialog(
             CueTextAction(text = "关闭", onClick = onDismiss, status = CueStatus.NEUTRAL)
         }
     )
+
+    if (showJourney && journeyInput != null) {
+        CreatorJourneyDialog(
+            input = journeyInput,
+            onLocate = { locator ->
+                val ok = onJourneyLocate(locator)
+                if (ok) showJourney = false
+                ok
+            },
+            onDismiss = { showJourney = false }
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -354,6 +435,24 @@ private fun ReceiptHeroCard(
             )
         }
         Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "数字签名：${CreationReceiptFormatter.signatureStatusLabel(receipt)}",
+            fontSize = CueTypography.noteSize,
+            lineHeight = CueTypography.noteLine,
+            color = if (receipt.signature.signed) CueColors.AccentEmeraldInk else CueColors.AccentAmberInk
+        )
+        if (receipt.signature.signed && receipt.signature.publicKeyFingerprint.isNotBlank()) {
+            SelectionContainer {
+                Text(
+                    text = "公钥指纹（SHA-256(SPKI)）：${receipt.signature.publicKeyFingerprint}",
+                    fontSize = 10.sp,
+                    lineHeight = 15.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = CueColors.InkPrimary
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -362,6 +461,10 @@ private fun ReceiptHeroCard(
             CueTag(
                 text = if (receipt.mp4Metadata.embedded) "MP4 已写入回执编号 + AI 声明" else "MP4 未写入回执编号",
                 status = if (receipt.mp4Metadata.embedded) CueStatus.SUCCESS else CueStatus.WARNING
+            )
+            CueTag(
+                text = if (receipt.signature.signed) "已签名 · ECDSA P-256" else "未签名（如实标注）",
+                status = if (receipt.signature.signed) CueStatus.SUCCESS else CueStatus.WARNING
             )
             CueTag(
                 text = if (receipt.facts.unverifiedCount == 0) "事实已核对 ${receipt.facts.verifiedCount}/${receipt.facts.totalCount}" else "已核对 ${receipt.facts.verifiedCount}/${receipt.facts.totalCount} · 未核对 ${receipt.facts.unverifiedCount}",
@@ -494,7 +597,18 @@ private fun ReceiptOverviewTab(receipt: CreationReceipt) {
                 color = CueColors.InkSecondary
             )
             Text(
-                text = "说明：本回执为端侧完整性摘要，不含数字签名或可信时间戳；PDF 未直接生成，可导出可打印 HTML 后在浏览器「打印 → 另存为 PDF」。",
+                text = "数字签名：${CreationReceiptFormatter.signatureStatusLabel(receipt)}。" +
+                    if (receipt.signature.signed) {
+                        "签名对象为「回执编号 + contentHash」，可用回执内公钥离线验签（「验签」页签或 tools/verify_receipt.py）；公钥为本机自签，无第三方 CA 背书，签名时间非可信时间戳。"
+                    } else {
+                        "contentHash 仍可校验内容完整性，但不能证明生成者身份；可在 Keystore 可用后重新生成回执。"
+                    },
+                fontSize = CueTypography.noteSize,
+                lineHeight = CueTypography.noteLine,
+                color = CueColors.InkSecondary
+            )
+            Text(
+                text = "PDF 未直接生成，可导出可打印 HTML 后在浏览器「打印 → 另存为 PDF」。",
                 fontSize = CueTypography.noteSize,
                 lineHeight = CueTypography.noteLine,
                 color = CueColors.InkSecondary
@@ -1019,7 +1133,8 @@ private fun ReceiptAiAndExportTab(
                 text = "1. 取 JSON 的 content 对象，按 ${CreationReceiptBuilder.CANONICALIZATION}（键名升序、无多余空白）序列化为 UTF-8 后计算 SHA-256，应等于 contentHash。\n" +
                     "2. 核对 JSON 外层 receiptNo / generatedAt 与 content 内同名字段一致。\n" +
                     "3. 若 MP4 含 mdta 键 ${CreationReceiptBuilder.MP4_KEY_RECEIPT_NO}，其值应与 receiptNo 一致；${CreationReceiptBuilder.MP4_KEY_AI_DISCLOSURE} 为导出时冻结的 AI 辅助声明。\n" +
-                    "4. 本工程纯函数 CreationReceiptJson.verifyReceiptJson(json) 可完成第 1–2 步校验。",
+                    "4. 若 signature.signed=true：按 payloadSpec 构造「cuelens.receipt.sig.v1\\n回执编号\\ncontentHash」UTF-8 原文，用 publicKeySpki 还原 P-256 公钥，SHA256withECDSA 验证 DER 签名；SHA-256(SPKI DER) 应等于 publicKeyFingerprint。\n" +
+                    "5. 旧版（schemaVersion 1）与未签名回执仅校验内容哈希；「验签」页签或纯函数 ReceiptSignatureVerifier.verify(json) 可一次完成全部校验，桌面可用 tools/verify_receipt.py。",
                 fontSize = CueTypography.noteSize,
                 lineHeight = CueTypography.noteLine,
                 color = CueColors.InkSecondary
@@ -1056,5 +1171,209 @@ private fun ReceiptInfoLine(label: String, value: String) {
             color = CueColors.InkSecondary,
             modifier = Modifier.weight(1f)
         )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 页签 4：离线验签（内容哈希 + 数字签名 + 公钥指纹，兼容旧版回执）
+// ---------------------------------------------------------------------------
+
+@Composable
+private fun ReceiptVerifyTab(
+    currentReceiptJson: () -> String,
+    input: String,
+    onInputChange: (String) -> Unit,
+    result: ReceiptFullVerificationResult?,
+    verifying: Boolean,
+    onVerify: (String) -> Unit,
+    onClear: () -> Unit,
+    onPasteClipboard: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(CueDimens.spaceMd)) {
+        StudioCard(
+            modifier = Modifier.fillMaxWidth(),
+            containerColor = CueColors.SurfaceSubtle,
+            cornerRadius = CueDimens.radiusLg,
+            contentPadding = CueDimens.spaceMd
+        ) {
+            Text(
+                text = "离线验签",
+                fontSize = CueTypography.cardTitleSize,
+                lineHeight = CueTypography.cardTitleLine,
+                fontWeight = CueTypography.titleWeight,
+                color = CueColors.InkPrimary
+            )
+            Text(
+                text = "粘贴回执 JSON 全文，一次校验内容哈希 + 数字签名（ECDSA P-256）+ 公钥指纹；全程离线，不上传任何内容。" +
+                    "旧版（schemaVersion 1）或未签名回执仅校验内容哈希并如实标注。",
+                fontSize = CueTypography.noteSize,
+                lineHeight = CueTypography.noteLine,
+                color = CueColors.InkSecondary
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            CueTextField(
+                value = input,
+                onValueChange = onInputChange,
+                label = "回执 JSON",
+                placeholder = "粘贴回执 JSON 全文（含 schema / contentHash / signature / content）…",
+                minLines = 4,
+                maxLines = 8,
+                modifier = Modifier.fillMaxWidth()
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                CueTextAction(text = "粘贴剪贴板", onClick = onPasteClipboard, status = CueStatus.INFO)
+                CueTextAction(text = "填入当前回执", onClick = { onInputChange(currentReceiptJson()) }, status = CueStatus.INFO)
+                CueTextAction(text = "清空", onClick = onClear, status = CueStatus.NEUTRAL)
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            CuePrimaryButton(
+                text = if (verifying) "正在验签…" else "开始验签",
+                onClick = { onVerify(input) },
+                enabled = !verifying && input.isNotBlank(),
+                loading = verifying,
+                icon = Icons.Outlined.Fingerprint,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        result?.let { ReceiptVerificationResultCard(it) }
+    }
+}
+
+@Composable
+private fun ReceiptVerificationResultCard(result: ReceiptFullVerificationResult) {
+    val bannerStatus = when {
+        result.fullyVerified -> CueStatus.SUCCESS
+        !result.valid -> CueStatus.ERROR
+        else -> CueStatus.WARNING
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(CueDimens.spaceMd)) {
+        CueStatusBanner(
+            message = result.summaryLabel,
+            status = bannerStatus,
+            title = "验签结果"
+        )
+        StudioCard(
+            modifier = Modifier.fillMaxWidth(),
+            containerColor = CueColors.SurfaceSubtle,
+            cornerRadius = CueDimens.radiusLg,
+            contentPadding = CueDimens.spaceMd
+        ) {
+            ReceiptInfoLine("回执编号", result.receiptNo.ifBlank { "（未提供）" })
+            ReceiptInfoLine("回执格式版本", "schemaVersion ${result.schemaVersion}")
+            ReceiptInfoLine("内容哈希（SHA-256）", if (result.hashValid) "通过：content 规范 JSON 摘要与 contentHash 一致" else "失败：content 规范 JSON 摘要与 contentHash 不一致")
+            ReceiptInfoLine(
+                "数字签名",
+                when (result.signatureStatus) {
+                    ReceiptSignatureStatus.VALID -> "有效（${result.algorithm}）"
+                    ReceiptSignatureStatus.INVALID -> "无效（详见失败原因）"
+                    ReceiptSignatureStatus.UNSIGNED -> "未签名：${result.unsignedReason.ifBlank { "未提供原因" }}"
+                    ReceiptSignatureStatus.LEGACY -> "旧版回执无签名字段，仅校验内容哈希"
+                }
+            )
+            ReceiptInfoLine(
+                "公钥指纹",
+                when (result.fingerprintValid) {
+                    true -> "一致（SHA-256(公钥 SPKI DER) 与声明值相同）"
+                    false -> "不一致（详见失败原因）"
+                    null -> "不适用（无签名）"
+                }
+            )
+            if (result.keyOrigin.isNotBlank()) ReceiptInfoLine("密钥来源", result.keyOrigin)
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "声明 contentHash：",
+                fontSize = CueTypography.noteSize,
+                lineHeight = CueTypography.noteLine,
+                fontWeight = CueTypography.emphasisWeight,
+                color = CueColors.InkPrimary
+            )
+            SelectionContainer {
+                Text(
+                    text = result.declaredHash.ifBlank { "（未提供）" },
+                    fontSize = 10.sp,
+                    lineHeight = 15.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = CueColors.InkPrimary
+                )
+            }
+            Text(
+                text = "重算 contentHash：",
+                fontSize = CueTypography.noteSize,
+                lineHeight = CueTypography.noteLine,
+                fontWeight = CueTypography.emphasisWeight,
+                color = CueColors.InkPrimary
+            )
+            SelectionContainer {
+                Text(
+                    text = result.computedHash.ifBlank { "（无法计算）" },
+                    fontSize = 10.sp,
+                    lineHeight = 15.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = if (result.hashValid) CueColors.InkPrimary else CueColors.AccentCoral
+                )
+            }
+            if (result.declaredFingerprint.isNotBlank() || result.computedFingerprint.isNotBlank()) {
+                Text(
+                    text = "公钥指纹（声明 / 重算）：",
+                    fontSize = CueTypography.noteSize,
+                    lineHeight = CueTypography.noteLine,
+                    fontWeight = CueTypography.emphasisWeight,
+                    color = CueColors.InkPrimary
+                )
+                SelectionContainer {
+                    Text(
+                        text = "${result.declaredFingerprint.ifBlank { "（未提供）" }}\n${result.computedFingerprint.ifBlank { "（无法计算）" }}",
+                        fontSize = 10.sp,
+                        lineHeight = 15.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = CueColors.InkPrimary
+                    )
+                }
+            }
+        }
+        if (result.errors.isNotEmpty()) {
+            StudioCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = CueColors.AccentAmberSoft,
+                borderColor = CueColors.AccentAmber.copy(alpha = 0.35f),
+                cornerRadius = CueDimens.radiusLg,
+                contentPadding = CueDimens.spaceMd
+            ) {
+                Text(
+                    text = "失败原因（${result.errors.size} 项）",
+                    fontSize = CueTypography.cardTitleSize,
+                    lineHeight = CueTypography.cardTitleLine,
+                    fontWeight = CueTypography.titleWeight,
+                    color = CueColors.InkPrimary
+                )
+                result.errors.forEach { err ->
+                    Text("· $err", fontSize = CueTypography.noteSize, lineHeight = CueTypography.noteLine, color = CueColors.AccentAmberInk)
+                }
+            }
+        }
+        if (result.notes.isNotEmpty()) {
+            StudioCard(
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = CueColors.SurfaceSubtle,
+                cornerRadius = CueDimens.radiusLg,
+                contentPadding = CueDimens.spaceMd
+            ) {
+                Text(
+                    text = "说明",
+                    fontSize = CueTypography.cardTitleSize,
+                    lineHeight = CueTypography.cardTitleLine,
+                    fontWeight = CueTypography.titleWeight,
+                    color = CueColors.InkPrimary
+                )
+                result.notes.forEach { note ->
+                    Text("· $note", fontSize = CueTypography.noteSize, lineHeight = CueTypography.noteLine, color = CueColors.InkSecondary)
+                }
+            }
+        }
     }
 }

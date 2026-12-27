@@ -31,6 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -91,6 +92,7 @@ fun PublishPackDialog(
     onSelectPlatformAndGenerate: (PublishPlatform) -> Unit,
     onSaveCoverBitmap: (Bitmap) -> Unit,
     onOpenShareReview: () -> Unit = {},
+    onOpenPrePublishCheck: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -134,6 +136,15 @@ fun PublishPackDialog(
                     text = "打开分享回顾长图（可编辑标题 / 模板 · 存相册或分享）",
                     onClick = onOpenShareReview,
                     icon = Icons.Outlined.PhotoLibrary,
+                    compact = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // 发布前合规总检入口：发布文案包生成前的一键体检（仅提示，不阻断文案生成）
+                CueSecondaryButton(
+                    text = "发布前合规总检（事实 / AI 声明 / 脱敏 / 字幕 / 版权）",
+                    onClick = onOpenPrePublishCheck,
+                    icon = Icons.Outlined.HealthAndSafety,
                     compact = true,
                     modifier = Modifier.fillMaxWidth()
                 )

@@ -32,6 +32,7 @@ import androidx.media3.transformer.InAppMuxer
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
 import com.cuelens.app.R
+import com.cuelens.app.audio.AudioGainProcessor
 import com.cuelens.app.audio.AudioMixPreRenderer
 import com.cuelens.app.branding.ExportBrandingBuilder
 import com.cuelens.app.branding.ExportBrandingConfig
@@ -45,7 +46,8 @@ import com.cuelens.app.data.SfxEventEntity
 import com.cuelens.app.data.SubtitleCueEntity
 import com.cuelens.app.edge.EdgeFacePrivacyEngine
 import com.cuelens.app.edge.ManualRedactionCodec
-import com.cuelens.app.export.BatchExportLogic
+import com.cuelens.app.export.ExportOutputFiles
+import com.cuelens.app.export.ExportRecoveryLogic
 import com.cuelens.app.model.BgmTrack
 import com.cuelens.app.model.ClipTransition
 import com.cuelens.app.model.ColorLutPreset
@@ -107,23 +109,30 @@ object LocalTimelineExporter {
         mp4MetadataEntries: List<Pair<String, String>> = emptyList(),
         onTelemetry: ((rawVideoBytes: Long, edgeLatencyMs: Long, passerbyBlurredCount: Int) -> Unit)? = null,
         onProgress: (Int) -> Unit,
-        onSuccess: (localPath: String, galleryUri: String?, savedToGallery: Boolean) -> Unit,
+        onSuccess: (localPath: String, galleryUri: String?, savedToGallery: Boolean, galleryError: String?) -> Unit,
         onError: (String) -> Unit
     ) {
-        val validClips = clips.filter { clip ->
-            val f = File(clip.filePath)
-            f.exists() && f.length() > 0L
-        }
-
-        if (validClips.isEmpty()) {
-            onError("没有可导出的本地视频文件，请先拍摄至少一段素材")
+        if (clips.isEmpty()) {
+            onError("合成失败：当前时间线没有可导出的本地视频文件，请至少保留一段素材（工程与上次成功成片已保留）")
             return
         }
+        // S01：任何入剪片段源文件失效都必须阻止导出并给出原因，不能静默过滤后删镜头。
+        val missingClip = clips.firstOrNull { clip ->
+            val f = File(clip.filePath)
+            !f.exists() || !f.isFile || f.length() <= 0L
+        }
+        if (missingClip != null) {
+            val name = File(missingClip.filePath).name.ifBlank { "未知文件" }
+            onError(
+                "合成失败：源素材文件缺失或为空（片段 #${missingClip.id} · $name）；未开始合成，" +
+                    "工程与上次成功成片已保留，本次未生成新成片。"
+            )
+            return
+        }
+        val validClips = clips
 
         val outDir = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "CueLens")
         if (!outDir.exists()) outDir.mkdirs()
-        val outFile = File(outDir, BatchExportLogic.buildExportFileName(System.currentTimeMillis(), outputAspectTag))
-        if (outFile.exists()) outFile.delete()
 
         val appContext = context.applicationContext
         val mainHandler = Handler(Looper.getMainLooper())
@@ -167,6 +176,11 @@ object LocalTimelineExporter {
             val rawVideoBytes = validClips.sumOf { File(it.filePath).length() }
             onTelemetry?.invoke(rawVideoBytes, totalFaceDetectMs, totalPasserbyCount)
 
+            // P01：探测每段源媒体实际时长；有效窗口 = 数据库名义窗口 ∩ 真实媒体终点，音频/画面/叠层共用同一时间线。
+            val actualDurationByClipId = validClips.mapNotNull { clip ->
+                ExportOutputFiles.probeMediaDurationMs(File(clip.filePath))?.let { clip.id to it }
+            }.toMap()
+
             // 竖屏智能构图 AUTO_SUBJECT：优先复用已标注同伴人脸中心，否则抽帧执行 Sobel 梯度重心估计
             val autoSubjectCenterX = mutableMapOf<Long, Float>()
             if (aspectRatio != ExportAspectRatio.ORIGINAL && reframeMode == ReframeMode.AUTO_SUBJECT) {
@@ -181,16 +195,30 @@ object LocalTimelineExporter {
                 }
             }
 
+            // S01 统一输入规格：整条合成只确定一次输出画幅。所有与目标尺寸不同的片段都在视频效果链末端
+            // 统一缩放 / 适配到同一画布，避免 Media3 在片段切换时反复重建解码器 / 编码器 surface。
+            val clipDisplaySizes = validClips.associate { clip -> clip.id to resolveDisplaySize(clip.filePath) }
+            val explicitAspect = aspectRatio != ExportAspectRatio.ORIGINAL && aspectRatio.width > 0 && aspectRatio.height > 0
+            val targetSize = if (explicitAspect) {
+                aspectRatio.width to aspectRatio.height
+            } else {
+                validClips.firstNotNullOfOrNull { clip -> clipDisplaySizes[clip.id] }
+            }
+            val targetWidth = targetSize?.first ?: 0
+            val targetHeight = targetSize?.second ?: 0
+            val targetLayout = if (explicitAspect) {
+                Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+            } else {
+                Presentation.LAYOUT_SCALE_TO_FIT
+            }
+
             mainHandler.post {
                 try {
                     val motionsByClip = motionOverlays.groupBy { it.clipId }
                     val cuesByClip = subtitleCues.groupBy { it.clipId }
-                    val totalTimelineMs = validClips.sumOf { c ->
-                        val e = if (c.trimEndMs > 0L) c.trimEndMs else c.durationMs
-                        val s = c.trimStartMs.coerceIn(0L, (c.durationMs - 500L).coerceAtLeast(0L))
-                        val se = e.coerceIn((s + 500L).coerceAtMost(c.durationMs), c.durationMs)
-                        ((se - s).coerceAtLeast(500L) / c.speed.coerceIn(0.5f, 2.0f)).toLong()
-                    }.coerceAtLeast(500L)
+                    // P01：统一时间线（有效源窗口 ∩ 真实媒体时长；与 SRT/ASS 共用速度/取整口径）
+                    val clipSlots = ExportTimeline.timeline(validClips, actualDurationByClipId)
+                    val totalTimelineMs = ExportTimeline.totalPlayDurationMs(clipSlots).coerceAtLeast(500L)
                     val brandingSummary = ExportBrandingBuilder.buildSummary(
                         projectTitle = projectTitle,
                         verifiedLocation = "",
@@ -198,16 +226,15 @@ object LocalTimelineExporter {
                         includedClipCount = validClips.size,
                         totalDurationMs = totalTimelineMs
                     )
-                    var globalCursorMs = 0L
                     val videoItems = validClips.mapIndexed { clipIdx, clip ->
-                        val clipGlobalStartMs = globalCursorMs
+                        val clipSlot = clipSlots[clipIdx]
+                        val clipGlobalStartMs = clipSlot.globalStartMs
                         val file = File(clip.filePath)
                         val mediaItemBuilder = MediaItem.Builder().setUri(Uri.fromFile(file))
 
-                        val endMs = if (clip.trimEndMs > 0L) clip.trimEndMs else clip.durationMs
-                        val safeStart = clip.trimStartMs.coerceIn(0L, (clip.durationMs - 500L).coerceAtLeast(0L))
-                        val safeEnd = endMs.coerceIn((safeStart + 500L).coerceAtMost(clip.durationMs), clip.durationMs)
-                        if (safeStart > 0L || safeEnd < clip.durationMs) {
+                        val safeStart = clipSlot.source.startMs
+                        val safeEnd = clipSlot.source.endMs
+                        if (clipSlot.source.needsMediaClip(clip)) {
                             mediaItemBuilder.setClippingConfiguration(
                                 MediaItem.ClippingConfiguration.Builder()
                                     .setStartPositionMs(safeStart)
@@ -245,7 +272,8 @@ object LocalTimelineExporter {
                         if (manualRegions.isNotEmpty()) {
                             CanvasOverlayRenderer.createManualRedactionOverlay(
                                 regions = manualRegions,
-                                trimStartMs = safeStart
+                                trimStartMs = safeStart,
+                                clipGlobalStartMs = clipGlobalStartMs
                             )?.let { manualOverlay ->
                                 videoEffects.add(OverlayEffect(ImmutableList.copyOf(listOf(manualOverlay))))
                             }
@@ -263,11 +291,13 @@ object LocalTimelineExporter {
                             )
                         }
                         val kbMode = KenBurnsMode.fromNameSafe(clip.kenBurnsMode)
-                        val sourceClipDurMs = (safeEnd - safeStart).coerceAtLeast(500L)
+                        val sourceClipDurMs = clipSlot.source.spanMs.coerceAtLeast(500L)
                         if (kbMode != KenBurnsMode.NONE) {
                             val durUs = sourceClipDurMs * 1000f
                             videoEffects.add(MatrixTransformation { presentationTimeUs ->
-                                val t = (presentationTimeUs.coerceAtLeast(0L).toFloat() / durUs).coerceIn(0f, 1f)
+                                // v0.17.1 修复：运镜进度按片段局部时间计算（presentationTimeUs 为合成全局时间）。
+                                val localUs = OverlayTimebase.clipLocalUs(presentationTimeUs, clipGlobalStartMs)
+                                val t = (localUs.toFloat() / durUs).coerceIn(0f, 1f)
                                 val m = Matrix()
                                 when (kbMode) {
                                     KenBurnsMode.ZOOM_IN -> {
@@ -292,36 +322,43 @@ object LocalTimelineExporter {
                             })
                         }
 
-                        // 2) 智能构图平移（9:16 / 3:4 裁切时按主体重心/三分线安全平移）+ 多画幅统一裁切缩放
-                        if (aspectRatio != ExportAspectRatio.ORIGINAL && aspectRatio.width > 0 && aspectRatio.height > 0) {
-                            if (reframeMode != ReframeMode.CENTER) {
-                                val targetAr = aspectRatio.width.toFloat() / aspectRatio.height.toFloat()
-                                val centerX = when (reframeMode) {
-                                    ReframeMode.LEFT_THIRD -> 0.33f
-                                    ReframeMode.RIGHT_THIRD -> 0.67f
-                                    ReframeMode.AUTO_SUBJECT -> autoSubjectCenterX[clip.id] ?: 0.5f
-                                    ReframeMode.CENTER -> 0.5f
-                                }
-                                val rawTx = SmartReframeEngine.computeTranslateXForCenter(centerX, 16f / 9f, targetAr)
-                                val safeTx = (rawTx * 0.45f).coerceIn(-0.32f, 0.32f)
-                                if (abs(safeTx) > 0.01f) {
-                                    videoEffects.add(MatrixTransformation {
-                                        android.graphics.Matrix().apply { postTranslate(safeTx, 0f) }
-                                    })
-                                }
+                        // 2) 智能构图平移（9:16 / 3:4 裁切时按主体重心/三分线安全平移）+ 统一输出画幅
+                        if (explicitAspect && reframeMode != ReframeMode.CENTER) {
+                            val targetAr = aspectRatio.width.toFloat() / aspectRatio.height.toFloat()
+                            val centerX = when (reframeMode) {
+                                ReframeMode.LEFT_THIRD -> 0.33f
+                                ReframeMode.RIGHT_THIRD -> 0.67f
+                                ReframeMode.AUTO_SUBJECT -> autoSubjectCenterX[clip.id] ?: 0.5f
+                                ReframeMode.CENTER -> 0.5f
                             }
+                            val rawTx = SmartReframeEngine.computeTranslateXForCenter(centerX, 16f / 9f, targetAr)
+                            val safeTx = (rawTx * 0.45f).coerceIn(-0.32f, 0.32f)
+                            if (abs(safeTx) > 0.01f) {
+                                videoEffects.add(MatrixTransformation {
+                                    android.graphics.Matrix().apply { postTranslate(safeTx, 0f) }
+                                })
+                            }
+                        }
+                        val clipDisplay = clipDisplaySizes[clip.id]
+                        val needsUniformPresentation = targetWidth > 0 && targetHeight > 0 && (
+                            explicitAspect ||
+                                clipDisplay == null ||
+                                clipDisplay.first != targetWidth ||
+                                clipDisplay.second != targetHeight
+                            )
+                        if (needsUniformPresentation) {
+                            // 与主片显示尺寸不同（如 1080p 主片后接 640x360 演示片段）时，
+                            // 在效果链末端统一到主画布：ORIGINAL 等比适配留边，多画幅导出沿用铺满裁切。
                             videoEffects.add(
                                 Presentation.createForWidthAndHeight(
-                                    aspectRatio.width,
-                                    aspectRatio.height,
-                                    Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP
+                                    targetWidth,
+                                    targetHeight,
+                                    targetLayout
                                 )
                             )
                         }
 
-                        val clipSpeed = clip.speed.coerceIn(0.5f, 2.0f)
-                        val clipOutDurMs = (sourceClipDurMs / clipSpeed).toLong().coerceAtLeast(300L)
-                        globalCursorMs += clipOutDurMs
+                        val clipSpeed = clipSlot.speed
 
                         // 3) 叠层效果（自动路人脱敏 + 字幕 + 动效 + 转场 + AI 角标 + 片头/片尾/细线进度条）放在变速前，确保时间轴精确对齐
                         //    （手动脱敏框已在 1.5) 步骤前置到画面变换之前，与自动脱敏并存）
@@ -350,6 +387,14 @@ object LocalTimelineExporter {
                         //      （纯规则 DSP，非 AI 模型；关闭或片段不含人声时完全不介入，原有导出行为不变）
                         if (VoiceEnhancePolicy.shouldEnhanceOriginalAudio(clip, voiceEnhanceDspEnabled)) {
                             audioProcessors.add(VoiceEnhanceAudioProcessor())
+                        }
+
+                        // 3.6) 任务卡 07 修复：片段音量增益与预览播放器保持一致（先测清：既有导出只按 <=0.02 静音，
+                        //      其余增益完全未生效，半音量导出仍是原音量；预览则用 exoPlayer.volume = gain.coerceIn(0,1)）。
+                        //      这里对原声逐样本乘同一夹取后的增益；静音仍走既有 removeAudio 分支，不影响 BGM / 旁白 / 音效辅轨。
+                        val playbackGain = AudioGainProcessor.clampGainForPlayback(clip.volumeGain)
+                        if (clip.volumeGain > 0.02f && playbackGain < 0.999f) {
+                            audioProcessors.add(AudioGainProcessor(playbackGain))
                         }
 
                         // 4) 片段变速（0.5x ~ 2.0x），音画同步变调补偿
@@ -384,83 +429,180 @@ object LocalTimelineExporter {
                     val composition = compositionBuilder.build()
 
                     val progressHolder = ProgressHolder()
-                    var finished = false
+                    var attemptSeq = 0
+                    var terminalDelivered = false
 
-                    val transformerBuilder = Transformer.Builder(appContext)
-                    if (mp4MetadataEntries.isNotEmpty()) {
-                        // 通过 Media3 InAppMuxer 的 MetadataProvider 将声明与回执编号写入 MP4 的 moov/udta/meta（mdta 键值）
-                        val metadataSnapshot = mp4MetadataEntries.toList()
-                        val muxerFactory = InAppMuxer.Factory.Builder()
-                            .setMetadataProvider { entries ->
-                                metadataSnapshot.forEach { (key, value) ->
-                                    if (key.isNotBlank()) {
-                                        entries.add(
-                                            MdtaMetadataEntry(
-                                                key,
-                                                value.toByteArray(Charsets.UTF_8),
-                                                MdtaMetadataEntry.TYPE_INDICATOR_STRING
-                                            )
-                                        )
-                                    }
-                                }
-                            }
-                            .build()
-                        transformerBuilder.setMuxerFactory(muxerFactory)
+                    fun deliverTerminalError(rawMessage: String) {
+                        if (terminalDelivered) return
+                        terminalDelivered = true
+                        auxWavFile?.delete()
+                        onError(ExportRecoveryLogic.formatCompositionFailure(rawMessage))
                     }
-                    val transformer = transformerBuilder
-                        .addListener(object : Transformer.Listener {
-                            override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                                finished = true
-                                auxWavFile?.delete()
-                                onProgress(98)
-                                ioExecutor.execute {
-                                    val (savedToGallery, galleryUri) = GalleryMediaPublisher.publishVideoToGallery(
-                                        context = appContext,
-                                        sourceMp4 = outFile,
-                                        displayTitle = projectTitle,
-                                        aspectTag = outputAspectTag
-                                    )
-                                    mainHandler.post {
-                                        onProgress(100)
-                                        onSuccess(outFile.absolutePath, galleryUri, savedToGallery)
-                                    }
-                                }
-                            }
 
-                            override fun onError(
-                                composition: Composition,
-                                exportResult: ExportResult,
-                                exportException: ExportException
-                            ) {
-                                finished = true
-                                auxWavFile?.delete()
-                                val hint = if (auxWavFile != null) {
-                                    "（若该机型不支持多轨混音，可切回「无配乐」并移除音效后重试）"
-                                } else ""
-                                onError("本地导出失败：${exportException.message ?: exportException.errorCodeName}$hint")
-                            }
-                        })
-                        .build()
-
-                    transformer.start(composition, outFile.absolutePath)
-
-                    val pollTask = object : Runnable {
-                        override fun run() {
-                            if (finished) return
-                            val state = transformer.getProgress(progressHolder)
-                            if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
-                                onProgress(progressHolder.progress.coerceIn(0, 99))
-                            }
-                            mainHandler.postDelayed(this, 250L)
+                    fun startAttempt(retryIndex: Int) {
+                        if (terminalDelivered) return
+                        attemptSeq += 1
+                        val attempt = attemptSeq
+                        val tempFile = try {
+                            ExportOutputFiles.createUniqueTempFile(outDir, outputAspectTag)
+                        } catch (e: Throwable) {
+                            deliverTerminalError(
+                                "无法创建唯一临时输出文件：${e.message ?: "未知错误"}（工程与上次成功成片已保留，本次未生成新成片）"
+                            )
+                            return
                         }
+                        var attemptFinished = false
+                        if (retryIndex > 0) onProgress(5)
+
+                        // P01：统一使用 InApp Mp4Muxer，并把末帧时长设为沿用前一帧间隔（保留 VFR 末帧显示时长）；
+                        // 同时写入回执 / AI 声明 mdta 键值与旋转元数据（与 InAppMuxer 等价）。
+                        // P08-FIX1：非帧对齐裁剪起点（VFR/低帧率素材）时，裁剪后的首个视频帧位于相对裁剪起点
+                        // 原 PTS（如 59–76ms），而独立音轨从 0 起播；InApp Mp4Muxer 以全轨最小首样本 PTS（音频 0）
+                        // 为时间线起点，会把首帧 PTS 拉回 0 并把首帧时长拉到下一帧，造成首帧间隔虚长（S02 FRAME_GAP）。
+                        // 启用「文件从首个视频帧开始」：仅丢弃首个视频帧之前的音频样本，视频各帧 PTS/时长、
+                        // 叠加层、字幕/遮罩与换画面映射均保持不变。
+                        val transformer = Transformer.Builder(appContext)
+                            .setMuxerFactory(ExportMuxerFactory.create(mp4MetadataEntries))
+                            .setEnsureFileStartsOnVideoFrameEnabled(true)
+                            .addListener(object : Transformer.Listener {
+                                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                                    if (attemptFinished || attempt != attemptSeq || terminalDelivered) return
+                                    attemptFinished = true
+                                    // 临时成片已由 Media3 关闭；先校验可读，通过后才提交唯一最终成片并写相册。
+                                    ioExecutor.execute {
+                                        val validationError = ExportOutputFiles.verifyReadableMp4(tempFile)
+                                        if (validationError != null) {
+                                            ExportOutputFiles.deleteOwnedTemp(tempFile)
+                                            mainHandler.post {
+                                                if (attempt == attemptSeq && !terminalDelivered) {
+                                                    deliverTerminalError(
+                                                        "本地导出完成但成片校验未通过：$validationError（工程与上次成功成片已保留，本次未生成新成片）"
+                                                    )
+                                                }
+                                            }
+                                            return@execute
+                                        }
+                                        val finalFile = try {
+                                            ExportOutputFiles.commitVerifiedTemp(tempFile, outDir, outputAspectTag)
+                                        } catch (e: Throwable) {
+                                            ExportOutputFiles.deleteOwnedTemp(tempFile)
+                                            mainHandler.post {
+                                                if (attempt == attemptSeq && !terminalDelivered) {
+                                                    deliverTerminalError(
+                                                        "成片落盘校验失败：${e.message ?: "未知错误"}（工程与上次成功成片已保留，本次未生成新成片）"
+                                                    )
+                                                }
+                                            }
+                                            return@execute
+                                        }
+                                        // 只有本次临时文件 / 辅轨；已校验最终成片不再删除
+                                        auxWavFile?.delete()
+                                        mainHandler.post {
+                                            if (attempt == attemptSeq && !terminalDelivered) onProgress(98)
+                                        }
+                                        val published = GalleryMediaPublisher.publishVideoToGallery(
+                                            context = appContext,
+                                            sourceMp4 = finalFile,
+                                            displayTitle = projectTitle,
+                                            aspectTag = outputAspectTag
+                                        )
+                                        mainHandler.post {
+                                            if (attempt == attemptSeq && !terminalDelivered) {
+                                                terminalDelivered = true
+                                                onProgress(100)
+                                                onSuccess(
+                                                    finalFile.absolutePath,
+                                                    published.uri,
+                                                    published.success,
+                                                    if (published.success) null else ExportRecoveryLogic.formatGalleryFailure(published.error)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                override fun onError(
+                                    composition: Composition,
+                                    exportResult: ExportResult,
+                                    exportException: ExportException
+                                ) {
+                                    if (attemptFinished || attempt != attemptSeq || terminalDelivered) return
+                                    attemptFinished = true
+                                    // 只清理本次已关闭的临时输出；不触碰旧成片与未知文件
+                                    ExportOutputFiles.deleteOwnedTemp(tempFile)
+                                    val rawChain = ExportRecoveryLogic.throwableChain(exportException)
+                                    val rawDetail = ExportRecoveryLogic.failureDetail(exportException, exportException.errorCodeName)
+                                    if (ExportRecoveryLogic.shouldRetryWithCompatibility(rawChain, retriesUsed = retryIndex)) {
+                                        // 统一输入规格已启用；仍命中解码器 surface 回收特征时最多再重跑一次
+                                        mainHandler.post {
+                                            if (attempt == attemptSeq && !terminalDelivered) {
+                                                startAttempt(retryIndex = retryIndex + 1)
+                                            }
+                                        }
+                                        return
+                                    }
+                                    val hint = if (auxWavFile != null) {
+                                        "（若该机型不支持多轨混音，可切回「无配乐」并移除音效后重试）"
+                                    } else ""
+                                    deliverTerminalError(
+                                        "本地导出失败：$rawDetail$hint（工程与上次成功成片已保留，本次未生成新成片）"
+                                    )
+                                }
+                            })
+                            .build()
+
+                        try {
+                            transformer.start(composition, tempFile.absolutePath)
+                        } catch (e: Throwable) {
+                            attemptFinished = true
+                            ExportOutputFiles.deleteOwnedTemp(tempFile)
+                            deliverTerminalError(
+                                "启动合成失败：${e.message ?: "未知错误"}（工程与上次成功成片已保留，本次未生成新成片）"
+                            )
+                            return
+                        }
+
+                        val pollTask = object : Runnable {
+                            override fun run() {
+                                if (attemptFinished || attempt != attemptSeq || terminalDelivered) return
+                                val state = transformer.getProgress(progressHolder)
+                                if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+                                    onProgress(progressHolder.progress.coerceIn(0, 99))
+                                }
+                                mainHandler.postDelayed(this, 250L)
+                            }
+                        }
+                        mainHandler.postDelayed(pollTask, 250L)
                     }
-                    mainHandler.postDelayed(pollTask, 250L)
+
+                    startAttempt(retryIndex = 0)
                 } catch (e: Exception) {
                     auxWavFile?.delete()
-                    onError("初始化 Media3 导出器失败：${e.message ?: "未知错误"}")
+                    onError(
+                        ExportRecoveryLogic.formatCompositionFailure(
+                            "初始化 Media3 导出器失败：${e.message ?: "未知错误"}（工程与上次成功成片已保留，本次未生成新成片）"
+                        )
+                    )
                 }
             }
         }
+    }
+
+    /** 读取片段显示尺寸（已按旋转元数据换算），用于统一输入规格 / 输出画布。 */
+    private fun resolveDisplaySize(filePath: String): Pair<Int, Int>? {
+        return runCatching {
+            val r = android.media.MediaMetadataRetriever()
+            try {
+                r.setDataSource(filePath)
+                val w = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                val h = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                val rot = r.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0
+                val (dw, dh) = if (rot == 90 || rot == 270) h to w else w to h
+                if (dw > 0 && dh > 0) dw to dh else null
+            } finally {
+                runCatching { r.release() }
+            }
+        }.getOrNull()
     }
 
     /** 抽中间帧并下采样到 96×54，计算横向 Sobel 梯度重心作为自动构图焦点（纯端侧）。 */
@@ -501,7 +643,7 @@ object LocalTimelineExporter {
     }
 
     @OptIn(UnstableApi::class)
-    private fun buildOverlaysForClip(
+    internal fun buildOverlaysForClip(
         clip: ClipEntity,
         trimStartMs: Long,
         sourceClipDurMs: Long,
@@ -521,7 +663,7 @@ object LocalTimelineExporter {
         val overlays = mutableListOf<TextureOverlay>()
 
         // 0) 路人人脸隐私脱敏（即使关闭字幕烧录仍尊重隐私脱敏开关）
-        CanvasOverlayRenderer.createPrivacyBlurOverlay(passerbyRegions)?.let {
+        CanvasOverlayRenderer.createPrivacyBlurOverlay(passerbyRegions, clipGlobalStartMs = clipGlobalStartMs)?.let {
             overlays.add(it)
         }
 
@@ -530,7 +672,8 @@ object LocalTimelineExporter {
         CanvasOverlayRenderer.createTransitionOverlay(
             transition = transition,
             sourceClipDurMs = sourceClipDurMs,
-            speed = clip.speed
+            speed = clip.speed,
+            clipGlobalStartMs = clipGlobalStartMs
         )?.let { overlays.add(it) }
 
         if (!burnSubtitlesAndBadge) return overlays
@@ -539,7 +682,8 @@ object LocalTimelineExporter {
         val timedOverlay = CanvasOverlayRenderer.createTimedBilingualSubtitlesOverlay(
             cues = clipCues,
             trimStartMs = trimStartMs,
-            style = subtitleStyle
+            style = subtitleStyle,
+            clipGlobalStartMs = clipGlobalStartMs
         )
         if (timedOverlay != null) {
             overlays.add(timedOverlay)
@@ -553,7 +697,7 @@ object LocalTimelineExporter {
 
         // 2) 参数化矢量动效卡片（避开底部字幕，随时间平滑动效显隐）
         clipMotions.forEach { motion ->
-            overlays.add(CanvasOverlayRenderer.createAnimatedMotionCardOverlay(motion))
+            overlays.add(CanvasOverlayRenderer.createAnimatedMotionCardOverlay(motion, clipGlobalStartMs = clipGlobalStartMs))
         }
 
         // 3) 右上角 AI 辅助声明角标（按帧尺寸等比绘制的小圆角角标，不遮挡片头标题卡与字幕）
@@ -577,7 +721,8 @@ object LocalTimelineExporter {
                     title = brandingSummary.introTitle,
                     metaLine = brandingSummary.introMeta,
                     startOffsetMs = 0L,
-                    durationMs = minOf(1_800L, sourceClipDurMs)
+                    durationMs = minOf(1_800L, sourceClipDurMs),
+                    clipGlobalStartMs = clipGlobalStartMs
                 )?.let { overlays.add(it) }
             }
             if (brandingConfig.outroCardEnabled && isLastClip) {
@@ -587,7 +732,8 @@ object LocalTimelineExporter {
                     title = brandingSummary.outroHeadline,
                     metaLine = brandingSummary.outroStatsLine,
                     startOffsetMs = startMs,
-                    durationMs = cardDur
+                    durationMs = cardDur,
+                    clipGlobalStartMs = clipGlobalStartMs
                 )?.let { overlays.add(it) }
             }
         }

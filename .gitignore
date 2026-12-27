@@ -1,4 +1,4 @@
-﻿.DS_Store
+.DS_Store
 Thumbs.db
 .idea/
 *.iml
@@ -14,3 +14,14 @@ android/.kotlin/
 android/app/build/
 __pycache__/
 *.pyc
+
+# Local worktrees, QA evidence and credentials
+/.worktrees/
+/deliverables/
+.env
+.env.local
+*.p12
+*.pem
+*.db
+*.db-wal
+*.db-shm

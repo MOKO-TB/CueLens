@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.HealthAndSafety
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
@@ -97,6 +98,7 @@ fun ShareReviewDialog(
     savedMessage: String?,
     onSaveBitmap: (Bitmap, String) -> Unit,
     onShareFile: (String, String) -> Intent?,
+    onOpenPrePublishCheck: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -441,6 +443,14 @@ fun ShareReviewDialog(
                     localTip?.let { tip ->
                         CueStatusBanner(message = tip, status = CueStatus.WARNING)
                     }
+                    // 发布前合规总检入口：分享长图前的一键体检（仅提示，不阻断保存 / 分享）
+                    CueSecondaryButton(
+                        text = "发布前合规总检（事实 / AI 声明 / 脱敏 / 字幕 / 版权）",
+                        onClick = onOpenPrePublishCheck,
+                        icon = Icons.Outlined.HealthAndSafety,
+                        compact = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)

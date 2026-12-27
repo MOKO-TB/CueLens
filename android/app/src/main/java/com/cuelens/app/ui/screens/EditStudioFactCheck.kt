@@ -248,7 +248,9 @@ internal fun EditFactCheckCard(
     onUpdateFactCheck: (FactCheckEntity) -> Unit,
     onAdjudicateFact: (FactCheckEntity, FactVerdict) -> Unit,
     onReviewFactSource: (FactCheckEntity, Long?) -> Unit,
-    onEditFact: (FactCheckEntity) -> Unit
+    onEditFact: (FactCheckEntity) -> Unit,
+    crossPendingCount: Int = 0,
+    onOpenLedger: () -> Unit = {}
 ) {
     val states = factChecks.associate { it.id to FactConflictState.fromNameSafe(it.conflictState) }
     val pendingConflictCount = factChecks.count { states[it.id] == FactConflictState.PENDING }
@@ -257,7 +259,7 @@ internal fun EditFactCheckCard(
     val visualOnlyFacts = factChecks.filter { it.sourceType == FactSourceTypes.VISUAL_OCR }
     val hasAnyVisualBasis = visualOnlyFacts.isNotEmpty() ||
         voiceFacts.any { (states[it.id] ?: FactConflictState.NONE).hasVisualBasis }
-    val allConfirmed = factChecks.isNotEmpty() && unverifiedCount == 0 && pendingConflictCount == 0
+    val allConfirmed = factChecks.isNotEmpty() && unverifiedCount == 0 && pendingConflictCount == 0 && crossPendingCount == 0
     val fullyConfirmed = allConfirmed && undeterminedCount == 0
     val containerColor = when {
         pendingConflictCount > 0 -> CueColors.AccentCoralSoft
@@ -274,11 +276,12 @@ internal fun EditFactCheckCard(
         fullyConfirmed -> CueColors.AccentEmerald
         else -> CueColors.AccentAmber
     }
+    val crossSuffix = if (crossPendingCount > 0) " · 跨片段疑似不一致 $crossPendingCount 项待确认" else ""
     val headerText = when {
-        pendingConflictCount > 0 -> "事实核对卡（待核对 $unverifiedCount 项 · 口述与画面不一致 $pendingConflictCount 项待裁决）"
+        pendingConflictCount > 0 -> "事实核对卡（待核对 $unverifiedCount 项 · 口述与画面不一致 $pendingConflictCount 项待裁决$crossSuffix）"
         allConfirmed && undeterminedCount > 0 -> "事实核对已完成（$undeterminedCount 项无法判断，不计为已核对）"
         allConfirmed -> "事实核对已全部确认"
-        else -> "事实核对卡（待核对 $unverifiedCount 项）"
+        else -> "事实核对卡（待核对 $unverifiedCount 项$crossSuffix）"
     }
     StudioCard(
         modifier = Modifier.fillMaxWidth(),
@@ -298,13 +301,25 @@ internal fun EditFactCheckCard(
                 text = headerText,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold,
-                color = CueColors.InkPrimary
+                color = CueColors.InkPrimary,
+                modifier = Modifier.weight(1f)
             )
+            CueTextAction(text = "事实账本", onClick = onOpenLedger, status = CueStatus.INFO)
         }
         Spacer(modifier = Modifier.height(6.dp))
+        if (crossPendingCount > 0) {
+            CueStatusBanner(
+                title = "跨片段疑似不一致 · $crossPendingCount 项待确认",
+                message = "同类事实在不同片段间出现价格/店名/地点矛盾（确定性规则比对，不做语义纠错）。未裁决前公开/发布导出计入待核对。",
+                status = CueStatus.WARNING,
+                actionLabel = "打开账本",
+                onAction = onOpenLedger
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+        }
         if (factChecks.isEmpty()) {
             Text(
-                text = "执行「AI 一键剪辑」后自动从口述场记/字幕抽取价格、店名，并与招牌/菜单画面 OCR 比对；核对后避免 AI 误导观众。",
+                text = "可用「AI 一键剪辑」从口述和字幕中提取价格、店名。请对照招牌、菜单等原画面核实。",
                 fontSize = 12.sp,
                 color = CueColors.InkSecondary
             )
@@ -395,6 +410,14 @@ internal fun FactSimpleFactRow(
                             fontSize = 9.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = CueColors.AccentBlue
+                        )
+                    }
+                    if (fact.sourceType == FactSourceTypes.MANUAL) {
+                        Text(
+                            text = "人工修正",
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = CueColors.AccentAmber
                         )
                     }
                 }
@@ -814,5 +837,108 @@ internal fun factClipSourceLabel(clipId: Long?, orderedClips: List<ClipEntity>):
     val clip = orderedClips[idx]
     val endMs = if (clip.trimEndMs > 0L) clip.trimEndMs else clip.durationMs
     return "第 ${idx + 1} 段（${formatFactClock(clip.trimStartMs)}–${formatFactClock(endMs)}）"
+}
+
+/**
+ * 任务卡 01 · 迟到自动听写建议卡片：用户手改或清空场记/字幕后才返回的听写结果不会覆盖现有内容，
+ * 而是显示在这里；用户点「采用建议」才写入并重建事实，点「忽略」则丢弃。断开重进后仍可见。
+ */
+@Composable
+internal fun PendingAutoSuggestionsCard(
+    suggestions: List<com.cuelens.app.edit.PendingTranscriptionSuggestion>,
+    orderedClips: List<ClipEntity>,
+    onApply: (Long) -> Unit,
+    onDismiss: (Long) -> Unit
+) {
+    if (suggestions.isEmpty()) return
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 20.dp,
+        containerColor = CueColors.AccentAmberSoft,
+        borderColor = CueColors.AccentAmber.copy(alpha = 0.35f),
+        contentPadding = 16.dp
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Outlined.RecordVoiceOver,
+                contentDescription = null,
+                tint = CueColors.AccentAmber
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "自动听写建议（未覆盖你的修改）",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = CueColors.InkPrimary,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "听写完成前你已手动修改或清空了场记/字幕，旧结果仅作为可选建议保留；只有点「采用建议」才会写入并重新核对事实。",
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            color = CueColors.InkSecondary
+        )
+        suggestions.forEach { suggestion ->
+            val clip = orderedClips.firstOrNull { it.id == suggestion.clipId }
+            val label = if (clip != null) {
+                factClipSourceLabel(clip.id, orderedClips)
+            } else {
+                "素材 #${suggestion.clipId}"
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CueColors.CardSurface)
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = "$label · ${suggestion.reasonLabel}",
+                    fontSize = 11.sp,
+                    color = CueColors.InkSecondary
+                )
+                if (suggestion.voiceText.isNotBlank()) {
+                    Text(
+                        text = suggestion.voiceText,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = CueColors.InkPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                val currentHint = clip?.let { c ->
+                    c.subtitleDraft.ifBlank { c.voiceNote }
+                }.orEmpty().ifBlank { "（空）" }.take(28)
+                Text(
+                    text = "时间轴字幕 ${suggestion.cues.size} 句 · 当前内容：$currentHint",
+                    fontSize = 11.sp,
+                    color = CueColors.InkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CueTextAction(
+                        text = "忽略",
+                        onClick = { onDismiss(suggestion.clipId) },
+                        status = CueStatus.NEUTRAL
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    CueTextAction(
+                        text = "采用建议",
+                        onClick = { onApply(suggestion.clipId) },
+                        status = CueStatus.INFO
+                    )
+                }
+            }
+        }
+    }
 }
 

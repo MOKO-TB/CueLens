@@ -9,7 +9,8 @@ import java.util.TimeZone
 /**
  * 可验证创作回执 / 成片数据护照 · 纯 Kotlin 易读文本、Markdown 与可打印 HTML 格式化。
  *
- * 三种格式内容口径一致，全部来自 [CreationReceipt] 的真实字段；不输出本机目录、账号或密钥。
+ * 三种格式内容口径一致，全部来自 [CreationReceipt] 的真实字段；不输出本机目录、账号或私钥
+ * （数字签名公钥与指纹为公开验证信息，随回执输出）。
  * 说明：工程未引入 PDF 生成依赖，PDF 由「可打印 HTML 在浏览器中打印 / 另存为 PDF」或
  * 浏览器打印 Markdown 代替；HTML 为自包含文件（内联 CSS、无外部资源、无联网请求）。
  */
@@ -95,8 +96,40 @@ object CreationReceiptFormatter {
         "取本回执 JSON 的 content 对象，按键名 UTF-16 码元升序、无多余空白序列化为规范 JSON（UTF-8），计算 SHA-256，应等于外层 contentHash。",
         "核对 JSON 外层 receiptNo / generatedAt 与 content 内同名字段一致；receiptNo 格式为 CLR-<UTC yyyyMMdd>-<12 位大写十六进制>。",
         "如成片 MP4 含 mdta 键 com.cuelens.receipt.no，其值应与 receiptNo 一致；com.cuelens.ai.disclosure 为导出时冻结的 AI 辅助声明。",
-        "本工程纯函数 CreationReceiptJson.verifyReceiptJson(json) 可直接完成第 1–2 步校验；修改回执任意字段都会导致哈希不匹配。"
+        "数字签名：若 signature.signed=true，按 payloadSpec 以「cuelens.receipt.sig.v1\\n回执编号\\ncontentHash」构造 UTF-8 签名原文，用 signature.publicKeySpki（X.509 SubjectPublicKeyInfo，Base64 解码）还原 EC P-256 公钥，以 SHA256withECDSA 验证 signature.signature（ASN.1 DER，Base64）；SHA-256(公钥 SPKI DER) 应等于 signature.publicKeyFingerprint。",
+        "旧版与未签名：schemaVersion 1 的旧版回执无 signature 字段，仅按第 1–2 步校验内容哈希；signed=false 的回执同样只校验内容哈希，未签名原因见 signature.unsignedReason。",
+        "应用内「验签」页签或本工程纯函数 ReceiptSignatureVerifier.verify(json) 可一次完成哈希 + 签名 + 指纹校验；脱离应用可用 tools/verify_receipt.py 桌面脚本离线核验。"
     )
+
+    /** 数字签名状态一行摘要（TXT / MD / HTML / 弹窗口径一致）。 */
+    fun signatureStatusLabel(receipt: CreationReceipt): String {
+        val sig = receipt.signature
+        return if (sig.signed) {
+            "已签名（${sig.algorithm} · ECDSA P-256 · ${sig.keyOrigin.ifBlank { "本机密钥" }}）"
+        } else {
+            "未签名（${sig.unsignedReason.ifBlank { "未提供原因" }}）"
+        }
+    }
+
+    /** 数字签名明细（键值对，三种格式共用口径）。 */
+    private fun signatureDetailRows(receipt: CreationReceipt): List<Pair<String, String>> {
+        val sig = receipt.signature
+        return buildList {
+            add("状态" to if (sig.signed) "已签名" else "未签名")
+            add("签名算法" to "${sig.algorithm}（ECDSA P-256 / ${sig.curve}）")
+            add("签名原文" to ReceiptSignatureCodec.PAYLOAD_SPEC)
+            add("签名值编码" to sig.signatureEncoding)
+            if (sig.signed) {
+                add("密钥来源" to sig.keyOrigin.ifBlank { "未标注" })
+                add("签名时间" to "${formatUtcTimestamp(sig.signedAtMs)}（本机时钟，非可信时间戳）")
+                add("公钥指纹（SHA-256(SPKI DER)）" to sig.publicKeyFingerprint)
+                add("签名值（DER/Base64）" to sig.signatureBase64)
+                add("公钥（X.509 SPKI/Base64）" to sig.publicKeySpkiBase64)
+            } else {
+                add("未签名原因" to sig.unsignedReason.ifBlank { "未提供原因" })
+            }
+        }
+    }
 
     // ---------------------------------------------------------------------
     // 纯文本
@@ -109,6 +142,7 @@ object CreationReceiptFormatter {
         appendLine("生成时间：${formatUtcTimestamp(receipt.generatedAtMs)}（Unix ms：${receipt.generatedAtMs}）")
         appendLine("工具版本：${receipt.tool.versionLabel} · 回执格式 ${receipt.tool.receiptSchema}")
         appendLine("MP4 元数据：${mp4StatusLabel(receipt.mp4Metadata.embedded)}")
+        appendLine("数字签名：${signatureStatusLabel(receipt)}")
         if (receipt.project.isDemoData) appendLine("数据声明：含演示数据（程序生成素材，非真实拍摄）")
         appendLine()
 
@@ -223,6 +257,8 @@ object CreationReceiptFormatter {
         appendLine()
 
         appendLine("八、核验方式与已知限制")
+        appendLine("数字签名与离线验签：")
+        signatureDetailRows(receipt).forEach { (k, v) -> appendLine("  $k：$v") }
         appendLine("核验方式：")
         verificationSteps().forEachIndexed { idx, step -> appendLine("  ${idx + 1}. $step") }
         appendLine("已知限制与口径：")
@@ -243,7 +279,8 @@ object CreationReceiptFormatter {
         appendLine("> 内容摘要（SHA-256）：`${receipt.contentHash}`  ")
         appendLine("> 生成时间：${formatUtcTimestamp(receipt.generatedAtMs)}（Unix ms：${receipt.generatedAtMs}）  ")
         appendLine("> 工具版本：${mdCell(receipt.tool.versionLabel)} · 回执格式 `${receipt.tool.receiptSchema}`  ")
-        appendLine("> MP4 元数据：${mp4StatusLabel(receipt.mp4Metadata.embedded)}")
+        appendLine("> MP4 元数据：${mp4StatusLabel(receipt.mp4Metadata.embedded)}  ")
+        appendLine("> 数字签名：${mdCell(signatureStatusLabel(receipt))}")
         if (receipt.project.isDemoData) {
             appendLine(">")
             appendLine("> **演示数据声明**：本项目含程序生成素材，非真实拍摄。")
@@ -383,6 +420,17 @@ object CreationReceiptFormatter {
         appendLine()
         appendLine("## 8. 核验方式与已知限制")
         appendLine()
+        appendLine("### 数字签名与离线验签")
+        appendLine()
+        appendLine("| 字段 | 内容 |")
+        appendLine("| --- | --- |")
+        signatureDetailRows(receipt).forEach { (k, v) ->
+            val cell = if (k.contains("Base64") || k.contains("指纹")) "`${mdCell(v)}`" else mdCell(v)
+            appendLine("| ${mdCell(k)} | $cell |")
+        }
+        appendLine()
+        appendLine("### 核验步骤")
+        appendLine()
         verificationSteps().forEachIndexed { idx, step -> appendLine("${idx + 1}. ${mdCell(step)}") }
         appendLine()
         appendLine("### 已知限制与口径")
@@ -502,6 +550,7 @@ object CreationReceiptFormatter {
         appendLine("  </div>")
         appendLine("  <div class=\"tags\">")
         appendLine("    ${if (receipt.mp4Metadata.embedded) htmlTag("MP4 元数据已写入：回执编号 + AI 辅助声明", "ok") else htmlTag("MP4 元数据未写入", "warn")}")
+        appendLine("    ${if (receipt.signature.signed) htmlTag("数字签名已附加：ECDSA P-256", "ok") else htmlTag("未签名（原因见第 7 节）", "warn")}")
         appendLine("    ${if (receipt.project.isDemoData) htmlTag("含演示数据 · 非真实拍摄", "warn") else htmlTag("非演示项目", "info")}")
         appendLine("    ${htmlTag("已核对事实 ${receipt.facts.verifiedCount}/${receipt.facts.totalCount}", if (receipt.facts.unverifiedCount == 0) "ok" else "warn")}")
         appendLine("    ${htmlTag("源素材 ${receipt.sources.size} 段")}")
@@ -650,6 +699,14 @@ object CreationReceiptFormatter {
             }
             appendLine("</tbody></table>")
         }
+        appendLine("<h3>数字签名与离线验签</h3>")
+        appendLine("<div class=\"callout${if (receipt.signature.signed) " ok" else " warn"}\"><strong>数字签名状态：</strong>${escapeHtml(signatureStatusLabel(receipt))}</div>")
+        appendLine("<table class=\"kv\">")
+        signatureDetailRows(receipt).forEach { (k, v) ->
+            val valueHtml = if (k.contains("Base64") || k.contains("指纹")) "<span class=\"hash\">${escapeHtml(v)}</span>" else htmlText(v)
+            appendLine(htmlKvRow(k, valueHtml))
+        }
+        appendLine("</table>")
         appendLine("<h3>核验方式</h3><ol>${verificationSteps().joinToString("") { "<li>${escapeHtml(it)}</li>" }}</ol>")
         appendLine("</section>")
 
@@ -659,7 +716,7 @@ object CreationReceiptFormatter {
         appendLine("<ul>${receipt.limitations.joinToString("") { "<li>${escapeHtml(it)}</li>" }}</ul>")
         appendLine("</section>")
 
-        appendLine("<footer>本回执由 CueLens 随拍场记在端侧生成，不含本机目录、账号或密钥。回执编号 ${escapeHtml(receipt.receiptNo)} · 内容摘要 ${escapeHtml(receipt.contentHash)} · 生成时间 ${escapeHtml(formatUtcTimestamp(receipt.generatedAtMs))}。</footer>")
+        appendLine("<footer>本回执由 CueLens 随拍场记在端侧生成，不含本机目录、账号或私钥（签名公钥与指纹为公开验证信息）。回执编号 ${escapeHtml(receipt.receiptNo)} · 内容摘要 ${escapeHtml(receipt.contentHash)} · 生成时间 ${escapeHtml(formatUtcTimestamp(receipt.generatedAtMs))}。</footer>")
         appendLine("</main>")
         appendLine("</body>")
         appendLine("</html>")

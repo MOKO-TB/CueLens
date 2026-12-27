@@ -12,6 +12,10 @@ import android.media.MediaFormat
 import android.media.MediaMuxer
 import com.cuelens.app.data.ClipEntity
 import com.cuelens.app.data.CueDatabase
+import com.cuelens.app.data.CueRepository
+import com.cuelens.app.data.FactCheckEntity
+import com.cuelens.app.data.ProjectEntity
+import com.cuelens.app.data.ShotSlotEntity
 import com.cuelens.app.util.ThumbnailManager
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,6 +25,11 @@ import kotlin.math.roundToInt
 /**
  * 首次启动/项目页一键安装演示工程。视频由 Canvas + MediaCodec 在本地实时生成，
  * 不读取相册、不访问网络，不使用任何外部版权画面。
+ *
+ * R18 起安装 / 重置规则集中在纯 Kotlin [DemoProjectInstallerCore]：
+ * - 首次安装与重复安装（复用当前版本演示，不重复渲染）；
+ * - 重置默认新建独立演示副本；覆盖旧示例必须核对 isDemoData 演示标识并确认；
+ * - 禁止按标题删除用户工程；安装失败清理本次临时目录、半成品工程与本次新生成的视频文件。
  */
 object DemoProjectInstaller {
     private const val WIDTH = 640
@@ -30,16 +39,67 @@ object DemoProjectInstaller {
     private const val BITRATE = 1_200_000
     private val installMutex = Mutex()
 
-    suspend fun ensureFirstLaunchDemo(context: Context): Long? {
-        val dao = CueDatabase.getInstance(context).cueDao()
-        val existing = dao.getAllProjectsOnce().firstOrNull { it.isDemoData }
-        if (existing != null) return existing.id
-        if (dao.getAllProjectsOnce().isNotEmpty()) return null
-        return install(context)
+    private val SCENE_LABELS = listOf(
+        "窗边自习区全景",
+        "推门入座转场",
+        "窗边自习桌中景",
+        "桌面与饮品细节",
+        "现场口述（限定范围）"
+    )
+
+    private fun core(context: Context): DemoProjectInstallerCore {
+        val appContext = context.applicationContext
+        val dao = CueDatabase.getInstance(appContext).cueDao()
+        val repository = CueRepository(appContext)
+        val store = object : DemoProjectStore {
+            override suspend fun allProjects(): List<ProjectEntity> = dao.getAllProjectsOnce()
+            override suspend fun insertProject(project: ProjectEntity): Long = dao.insertProject(project)
+            override suspend fun insertSlots(slots: List<ShotSlotEntity>) = dao.insertSlots(slots)
+            override suspend fun getSlots(projectId: Long): List<ShotSlotEntity> = dao.getSlots(projectId)
+            override suspend fun insertClip(clip: ClipEntity): Long = dao.insertClip(clip)
+            override suspend fun insertFacts(facts: List<FactCheckEntity>) = dao.insertFactChecks(facts)
+            override suspend fun deleteProject(projectId: Long) {
+                repository.deleteProject(projectId)
+            }
+        }
+        return DemoProjectInstallerCore(
+            store = store,
+            demoDir = File(appContext.filesDir, "demo_clips"),
+            stagingRoot = File(appContext.filesDir, "demo_clips_staging"),
+            renderVideo = { outFile, sceneIndex -> renderDemoVideo(outFile, sceneIndex) },
+            thumbnailFor = { path -> ThumbnailManager.generateThumbnail(appContext, path).orEmpty() }
+        )
     }
 
+    /**
+     * 首次启动：仅当没有任何用户工程时自动安装演示。
+     * - 已有当前版本演示 → 复用；
+     * - 仅有旧版演示（如 v0.22.0 的街角咖啡）→ 新建当前版本演示副本，旧演示保留；
+     * - 已有用户真实工程 → 不自动安装。
+     */
+    suspend fun ensureFirstLaunchDemo(context: Context): Long? = installMutex.withLock {
+        val dao = CueDatabase.getInstance(context).cueDao()
+        val projects = dao.getAllProjectsOnce()
+        projects.firstOrNull { DemoProjectFactory.isCurrentDemoProject(it) }?.let { return@withLock it.id }
+        if (projects.any { !it.isDemoData }) return@withLock null
+        core(context).installOrReuse().projectId
+    }
+
+    /** 一键体验：复用当前版本演示；不存在（或只有旧版演示）时新建一份独立副本。 */
     suspend fun install(context: Context): Long = installMutex.withLock {
-        installLocked(context)
+        core(context).installOrReuse().projectId
+    }
+
+    /**
+     * 重置演示：默认新建独立副本；覆盖旧示例仅在目标带演示标识且 confirmOverwrite=true 时执行，
+     * 且先建新副本成功后再删除旧演示；用户工程（即使同名）永不被删除。
+     */
+    suspend fun reset(
+        context: Context,
+        overwriteDemoId: Long? = null,
+        confirmOverwrite: Boolean = false
+    ): DemoResetOutcome = installMutex.withLock {
+        core(context).reset(overwriteDemoId, confirmOverwrite)
     }
 
     /**
@@ -49,19 +109,19 @@ object DemoProjectInstaller {
      */
     suspend fun installTimeCapsuleDemo(context: Context): Long = installMutex.withLock {
         val dao = CueDatabase.getInstance(context).cueDao()
-        dao.getAllProjectsOnce()
-            .firstOrNull { it.title == DemoProjectFactory.TIME_CAPSULE_DEMO_TITLE }
+        val all = dao.getAllProjectsOnce()
+        // 必须同时核对演示标识与标题：同名用户工程绝不能被当作演示工程复用或写入。
+        all.firstOrNull { it.isDemoData && it.title == DemoProjectFactory.TIME_CAPSULE_DEMO_TITLE }
             ?.let { return@withLock it.id }
 
-        val existingBase = dao.getAllProjectsOnce()
-            .firstOrNull { it.isDemoData && it.title != DemoProjectFactory.TIME_CAPSULE_DEMO_TITLE }
+        val existingBase = all.firstOrNull { DemoProjectFactory.isCurrentDemoProject(it) }
         var videos: List<ClipEntity> = if (existingBase != null) {
             dao.getClipsForProject(existingBase.id).filter { it.filePath.isNotBlank() && File(it.filePath).exists() }
         } else {
             emptyList()
         }
         if (videos.isEmpty()) {
-            val baseId = installLocked(context)
+            val baseId = core(context).installOrReuse().projectId
             videos = dao.getClipsForProject(baseId).filter { it.filePath.isNotBlank() && File(it.filePath).exists() }
         }
         if (videos.isEmpty()) {
@@ -70,54 +130,25 @@ object DemoProjectInstaller {
 
         val seed = DemoProjectFactory.buildTimeCapsuleDemoSeed(projectId = 0L)
         val projectId = dao.insertProject(seed.project)
-        seed.clips.forEachIndexed { index, clip ->
-            val src = videos[seed.sourceSceneIndices.getOrElse(index) { index } % videos.size]
-            val thumb = src.thumbnailPath.ifBlank {
-                ThumbnailManager.generateThumbnail(context, src.filePath).orEmpty()
-            }
-            dao.insertClip(
-                clip.copy(
-                    projectId = projectId,
-                    filePath = src.filePath,
-                    thumbnailPath = thumb
-                )
-            )
-        }
-        return projectId
-    }
-
-    private suspend fun installLocked(context: Context): Long {
-        val dao = CueDatabase.getInstance(context).cueDao()
-        dao.getAllProjectsOnce().firstOrNull { it.isDemoData }?.let { return it.id }
-        val seed = DemoProjectFactory.buildSeed(0L)
-        val dir = File(context.filesDir, "demo_clips").apply { if (!exists()) mkdirs() }
-        val videoFiles = seed.clips.mapIndexed { index, clip ->
-            File(dir, "demo_${index + 1}_${clip.shotType.lowercase()}.mp4").also { outFile ->
-                if (!outFile.exists() || outFile.length() < 4_096L) {
-                    renderDemoVideo(outFile, index)
+        try {
+            seed.clips.forEachIndexed { index, clip ->
+                val src = videos[seed.sourceSceneIndices.getOrElse(index) { index } % videos.size]
+                val thumb = src.thumbnailPath.ifBlank {
+                    ThumbnailManager.generateThumbnail(context, src.filePath).orEmpty()
                 }
-            }
-        }
-        val projectId = dao.insertProject(seed.project)
-        val seedWithId = DemoProjectFactory.buildSeed(projectId)
-        dao.insertSlots(seedWithId.slots)
-        val insertedSlots = dao.getSlots(projectId)
-        val clipIds = mutableListOf<Long>()
-        seedWithId.clips.forEachIndexed { index, clip ->
-            val outFile = videoFiles[index]
-            val slotId = insertedSlots.getOrNull(index)?.id
-            val insertedId = dao.insertClip(
-                clip.copy(
-                    slotId = slotId,
-                    filePath = outFile.absolutePath,
-                    thumbnailPath = ThumbnailManager.generateThumbnail(context, outFile.absolutePath).orEmpty()
+                dao.insertClip(
+                    clip.copy(
+                        projectId = projectId,
+                        filePath = src.filePath,
+                        thumbnailPath = thumb
+                    )
                 )
-            )
-            clipIds.add(insertedId)
+            }
+        } catch (t: Throwable) {
+            runCatching { dao.deleteProject(projectId) }
+            throw t
         }
-        val facts = DemoProjectFactory.materializeFacts(projectId, clipIds)
-        dao.insertFactChecks(facts)
-        return projectId
+        return@withLock projectId
     }
 
     private fun renderDemoVideo(outFile: File, sceneIndex: Int) {
@@ -265,6 +296,15 @@ object DemoProjectInstaller {
         paint.color = Color.WHITE
         paint.textSize = 14f
         canvas.drawText("镜头 ${scene + 1}/5 · ${(t * 100).roundToInt()}%", 24f, HEIGHT - 24f, paint)
+        // 场景标题（R18 窗边自习桌主线），方便在首页 / 剪辑台识别每段生成画面。
+        val sceneLabel = SCENE_LABELS.getOrElse(scene) { "" }
+        if (sceneLabel.isNotEmpty()) {
+            paint.color = Color.argb(150, 20, 25, 30)
+            canvas.drawRect(WIDTH - 218f, HEIGHT - 46f, WIDTH - 14f, HEIGHT - 14f, paint)
+            paint.color = Color.WHITE
+            paint.textSize = 14f
+            canvas.drawText(sceneLabel, WIDTH - 208f, HEIGHT - 24f, paint)
+        }
     }
 
     private fun drainEncoder(

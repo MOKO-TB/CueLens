@@ -196,7 +196,7 @@ object EdgeNarrativeCapabilityProbe {
             quantizedSize = "Q4_K_M 约 0.8GB",
             license = "Llama 3.2 Community License",
             decision = "不纳入默认预设",
-            reason = "非 Apache-2.0：含可接受使用政策、署名与命名要求，再分发需附协议，默认不随包捆绑"
+            reason = "非 Apache-2.0：含可接受使用政策、署名与命名要求，再分发需附协议，匿名参赛项目默认不捆绑"
         )
     )
 

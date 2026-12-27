@@ -36,7 +36,11 @@ data class WidgetSnapshotInput(
     val appThemeMode: ThemeMode = ThemeMode.SYSTEM,
     val hasApiKey: Boolean = false,
     val calibration: FeedbackCalibrationStore = FeedbackCalibrationStore(),
-    val nowMs: Long = System.currentTimeMillis()
+    val nowMs: Long = System.currentTimeMillis(),
+    /** 任务卡 02：用户确认的目标关联 / 用途确认 / 已移除候选（与首页、相机、收工检查同一份统一引擎结果）。 */
+    val targets: List<com.cuelens.app.model.ConfirmedTarget> = emptyList(),
+    val purposes: List<com.cuelens.app.model.ConfirmedPurpose> = emptyList(),
+    val dismissed: List<com.cuelens.app.model.DismissedCandidate> = emptyList()
 )
 
 /**
@@ -59,7 +63,10 @@ object WidgetSnapshotFactory {
                 slots = input.slots,
                 clips = input.clips,
                 calibration = input.calibration,
-                isDemoData = p.isDemoData
+                isDemoData = p.isDemoData,
+                targets = input.targets,
+                purposes = input.purposes,
+                dismissed = input.dismissed
             )
         }
         val actionableItems = gapReport?.items?.filter { it.status != SlotGapStatus.COVERED }.orEmpty()

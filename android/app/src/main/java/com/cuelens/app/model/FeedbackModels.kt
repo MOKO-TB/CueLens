@@ -2,6 +2,11 @@ package com.cuelens.app.model
 
 /**
  * 拍后缺口报告中的单个槽位：已有素材、缺失原因、补拍或替代建议。
+ *
+ * 任务卡 02 起三态分开显示（[hasMaterial] 有素材 / [goalConfirmed] 目标已确认 / [inEdit] 已入剪）：
+ * - 仅靠景别 / 用途自动匹配的旧素材只算候选（[candidateOnly]），不计为「目标已确认」；
+ * - 景别不符但画质良好（[mismatchGoodClipIds] 非空）提示检查目标，与低画质 [lowQualityClipIds] 使用不同文案；
+ * - [status] 保留旧口径（COVERED = 有可用素材，含候选），兼容既有展示与小组件。
  */
 data class SlotGapReportItem(
     val slotId: Long,
@@ -13,8 +18,28 @@ data class SlotGapReportItem(
     val usableClipCount: Int,
     val clipIds: List<Long>,
     val status: SlotGapStatus,
-    val advice: String
-)
+    val advice: String,
+    val goal: ShotGoal = ShotGoal.fromLegacy(shotType),
+    val hasMaterial: Boolean = clipIds.isNotEmpty(),
+    val goalConfirmed: Boolean = false,
+    val inEdit: Boolean = false,
+    val candidateOnly: Boolean = false,
+    val confirmedClipIds: List<Long> = emptyList(),
+    val inEditClipIds: List<Long> = emptyList(),
+    val candidateClipIds: List<Long> = emptyList(),
+    val legacyLinkedClipIds: List<Long> = emptyList(),
+    val mismatchGoodClipIds: List<Long> = emptyList(),
+    val lowQualityClipIds: List<Long> = emptyList(),
+    val reuseClipIds: List<Long> = emptyList()
+) {
+    /** 三态是否达成，供 UI 用同一个组件渲染。 */
+    val hasMaterialState: Boolean get() = hasMaterial
+    val confirmedState: Boolean get() = goalConfirmed
+    val inEditState: Boolean get() = inEdit
+
+    /** 景别 / 用途不符但画质良好：提示检查目标，与低画质区分。 */
+    val mismatchGood: Boolean get() = mismatchGoodClipIds.isNotEmpty()
+}
 
 enum class SlotGapStatus(val displayName: String) {
     COVERED("已有可用镜头"),
@@ -31,10 +56,22 @@ data class PostShootGapReport(
     val completionPercent: Int,
     val items: List<SlotGapReportItem>,
     val summary: String,
-    val calibrationNote: String
+    val calibrationNote: String,
+    val confirmedSlots: Int = 0,
+    val inEditSlots: Int = 0,
+    val candidateSlots: Int = 0,
+    val optionalRetakeSlotId: Long? = null,
+    val optionalRetakeTitle: String? = null
 ) {
     val missingItems: List<SlotGapReportItem>
         get() = items.filter { it.status != SlotGapStatus.COVERED }
+
+    /** 有可用素材但目标尚未确认的候选槽位（旧素材仅靠景别/用途匹配）。 */
+    val candidateItems: List<SlotGapReportItem>
+        get() = items.filter { it.candidateOnly }
+
+    val hasAnyGap: Boolean
+        get() = missingItems.isNotEmpty()
 }
 
 /**

@@ -612,6 +612,12 @@ object FactConflictEngine {
 object FactSourceTypes {
     const val VOICE = "VOICE"
     const val VISUAL_OCR = "VISUAL_OCR"
+
+    /**
+     * 人工修正 / 人工录入（任务卡 01，零 Room 迁移）：用户改写事实文本后该行转为 MANUAL，
+     * 后续自动抽取会保留它而不会用旧草稿覆盖；口述 vs 画面比对与跨片段账本仍把它当作口述侧事实参与。
+     */
+    const val MANUAL = "MANUAL"
 }
 
 /** 口述事实与画面 OCR 事实的冲突 / 核对状态（落库为名称字符串）。 */

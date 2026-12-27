@@ -38,6 +38,8 @@ import com.cuelens.app.feedback.FeedbackPanelSnapshot
 import com.cuelens.app.feedback.FeedbackSanitizer
 import com.cuelens.app.feedback.TrialFeedbackInput
 import com.cuelens.app.feedback.TriState
+import com.cuelens.app.benchmark.TrialBenchmarkRecord
+import com.cuelens.app.benchmark.TrialBenchmarkSnapshot
 import com.cuelens.app.ui.components.CueAlertDialog
 import com.cuelens.app.ui.components.CueChoiceChips
 import com.cuelens.app.ui.components.CueDialogTitle
@@ -59,6 +61,7 @@ import java.util.Locale
 enum class FeedbackPanelTab(val displayName: String) {
     TRIAL("试用反馈"),
     COMPARISON("对照评测"),
+    HUMAN_TRIAL("真人试用"),
     SUMMARY("汇总与导出")
 }
 
@@ -80,6 +83,16 @@ fun FeedbackPanelDialog(
     onDeleteComparison: (Long) -> Unit,
     onExport: () -> Unit,
     onClearAll: () -> Unit,
+    trialSnapshot: TrialBenchmarkSnapshot,
+    trialMessage: String?,
+    trialExportFiles: List<String>,
+    onSetTrialRecordingConsent: (Boolean) -> Unit,
+    onSetTrialMediaSharingConsent: (Boolean) -> Unit,
+    onAddTrialRecord: (TrialBenchmarkRecord) -> Unit,
+    onDeleteTrialRecord: (Long) -> Unit,
+    onClearTrialRecords: () -> Unit,
+    onExportTrial: () -> Unit,
+    onDismissTrialMessage: () -> Unit,
     onCreateShareIntent: (path: String, mimeType: String) -> Intent?,
     onDismissMessage: () -> Unit,
     onDismiss: () -> Unit
@@ -155,7 +168,7 @@ fun FeedbackPanelDialog(
                     selected = tab,
                     onSelect = { tab = it },
                     label = { it.displayName },
-                    columns = 3,
+                    columns = 2,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -237,6 +250,20 @@ fun FeedbackPanelDialog(
                             onDelete = onDeleteComparison
                         )
                     }
+
+                    FeedbackPanelTab.HUMAN_TRIAL -> TrialBenchmarkTab(
+                        snapshot = trialSnapshot,
+                        message = trialMessage,
+                        exportFiles = trialExportFiles,
+                        onSetRecordingConsent = onSetTrialRecordingConsent,
+                        onSetMediaSharingConsent = onSetTrialMediaSharingConsent,
+                        onAddRecord = onAddTrialRecord,
+                        onDeleteRecord = onDeleteTrialRecord,
+                        onClearRecords = onClearTrialRecords,
+                        onExport = onExportTrial,
+                        onCreateShareIntent = onCreateShareIntent,
+                        onDismissMessage = onDismissTrialMessage
+                    )
 
                     FeedbackPanelTab.SUMMARY -> SummaryExportTab(
                         summary = summary,

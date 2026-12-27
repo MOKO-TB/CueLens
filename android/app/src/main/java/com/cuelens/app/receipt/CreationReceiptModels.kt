@@ -259,6 +259,7 @@ data class ReceiptMp4Metadata(
 
 /**
  * 完整回执（不含 contentHash 的字段集合参与摘要哈希；[contentHash] 为规范 JSON 的 SHA-256）。
+ * [signature] 为信封级数字签名信息（不参与 contentHash，避免自签循环）；未签名时如实标注原因。
  */
 data class CreationReceipt(
     val receiptNo: String,
@@ -275,7 +276,8 @@ data class CreationReceipt(
     val facts: ReceiptFactsSection,
     val chapters: ReceiptChaptersSection,
     val mp4Metadata: ReceiptMp4Metadata,
-    val limitations: List<String>
+    val limitations: List<String>,
+    val signature: ReceiptSignature = ReceiptSignature.unsigned("本次生成未执行数字签名")
 )
 
 /** JSON 回执核验结果。 */

@@ -17,8 +17,10 @@ enum class LocalDataClearAction(val label: String, val confirmText: String) {
     CONSENT_AUDIT("清除审计日志", "将删除本机记录的隐私授权确认时间，相关访问下次使用前会重新弹出说明。"),
     TELEMETRY("清除遥测", "将删除本机的端云调用次数 / 字节数记录（不含任何画面或文本内容）。"),
     FEEDBACK_PANEL("清除反馈", "将删除本机全部体验反馈与对照评测记录。"),
+    TRIAL_BENCHMARK("清除试用记录", "将删除本机全部真人试用匿名记录并撤回试用记录/原片分享同意，不影响已有成片与工程。"),
     STYLE_DNA("清除风格 DNA", "将删除本机统计的个人创作风格档案与偏好覆盖，编排恢复通用默认。"),
-    API_KEY("清除 Key", "将清空本机保存的 API Key（Base URL 与模型名保留），云端路径全部关闭。");
+    API_KEY("清除 Key", "将清空本机保存的 API Key（Base URL 与模型名保留），云端路径全部关闭。"),
+    EXPORT_RECEIPTS("清除导出回执", "将删除本机全部成片导出回执索引（回执编号与 MP4 元数据关联），不影响已导出的成片与系统相册。");
 }
 
 /** 本机存储的一类数据：位置、占用、数量与可用的清除动作。 */
@@ -42,10 +44,12 @@ object LocalDataInventory {
         "cuelens_settings",
         "cuelens_feedback",
         "cuelens_feedback_panel",
+        "cuelens_trial_benchmark",
         "cuelens_style_dna",
         "cuelens_privacy_consent",
         "cuelens_widget_state",
-        "cuelens_recycle_bin"
+        "cuelens_recycle_bin",
+        "cuelens_export_receipts"
     )
 
     suspend fun scan(context: Context, hasApiKey: Boolean): List<LocalDataCategory> =
@@ -71,6 +75,9 @@ object LocalDataInventory {
             val styleDnaCount = runCatching { StyleDnaPreferences(app).store().snapshot().observations.size }.getOrDefault(0)
             val panelSnap = runCatching { FeedbackPanelPreferences(app).store().snapshot() }.getOrNull()
             val panelCount = panelSnap?.let { it.feedbacks.size + it.comparisons.size } ?: 0
+            val trialSnap = runCatching { TrialBenchmarkPreferences(app).store().snapshot() }.getOrNull()
+            val trialCount = trialSnap?.records?.size ?: 0
+            val receiptCount = runCatching { ExportReceiptStore.count(app) }.getOrDefault(0)
             val consentCount = PrivacyAccessType.entries.count { PrivacyConsentStore.hasConsented(app, it) }
 
             val exportDirs = listOfNotNull(
@@ -150,6 +157,15 @@ object LocalDataInventory {
                     clearAction = LocalDataClearAction.FEEDBACK_PANEL
                 ),
                 LocalDataCategory(
+                    key = "trial_benchmark",
+                    title = "真人试用匿名记录（任务卡 10）",
+                    location = "SharedPreferences cuelens_trial_benchmark（应用私有）",
+                    sizeBytes = prefFileBytes(app, "cuelens_trial_benchmark"),
+                    countLabel = "$trialCount 条匿名试用记录",
+                    detail = "仅记录匿名会话/参与者编号、版本标签、任务类型、耗时、是否完成、撤销与错误类别、候选命中/缺口/推荐/原意检查计数；需明确同意后记录，不含原话、原片、文件路径、地点或设备标识；可查看、逐条删除或一键清除。",
+                    clearAction = LocalDataClearAction.TRIAL_BENCHMARK
+                ),
+                LocalDataCategory(
                     key = "audit",
                     title = "隐私授权审计日志",
                     location = "SharedPreferences cuelens_privacy_consent（应用私有）",
@@ -190,14 +206,24 @@ object LocalDataInventory {
                             app.getSharedPreferences("cuelens_settings", Context.MODE_PRIVATE)
                                 .getBoolean("vlm_api_key_encrypted_flag", false)
                         }.getOrDefault(false)
-                        PrivacyDataFlowBuilder.build(hasApiKey, emptyList(), apiKeyEncrypted = enc).apiKeyStorageNote
+                        PrivacyDataFlowBuilder.build(hasApiKey, emptyList(), apiKeyEncrypted = enc).apiKeyStorageNote +
+                            " 「全部本地数据清除」时同时删除 Android Keystore 中的 API Key 加密密钥（cuelens_vlm_api_key_v1）与回执签名密钥（cuelens_receipt_sign_v1）。"
                     },
                     clearAction = if (hasApiKey) LocalDataClearAction.API_KEY else null
                 ),
                 LocalDataCategory(
+                    key = "export_receipts",
+                    title = "成片导出回执索引",
+                    location = "SharedPreferences cuelens_export_receipts（应用私有）",
+                    sizeBytes = prefFileBytes(app, "cuelens_export_receipts"),
+                    countLabel = "$receiptCount 条导出回执",
+                    detail = "记录本机导出成片对应的回执编号与写入 MP4 的元数据键值（键名为成片路径的 SHA-256 前 24 位，不含路径、素材原名或设备标识）；仅用于导出后按成片反查同一回执编号，从不上传；随「全部本地数据清除」一并清空。",
+                    clearAction = LocalDataClearAction.EXPORT_RECEIPTS
+                ),
+                LocalDataCategory(
                     key = "exports",
                     title = "导出成片、字幕与说明文档",
-                    location = "应用外部私有目录 Movies/CueLens · Documents/CueLens · exports",
+                    location = "应用专属外部目录 Android/data/com.cuelens.app/files/{Movies/CueLens · Documents/CueLens · exports}（非公共 Documents/Movies）",
                     sizeBytes = exportBytes,
                     countLabel = "$exportFiles 个文件",
                     detail = "Media3 导出的 MP4、SRT / ASS / OTIO、`.cuelens.zip` 便携工程包、AI 决策说明与反馈导出文件；已写入系统相册的成片由系统管理，不在此列。"

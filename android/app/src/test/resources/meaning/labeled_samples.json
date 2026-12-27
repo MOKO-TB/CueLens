@@ -1,0 +1,229 @@
+{
+  "meta": {
+    "name": "任务卡 08 · 原意检查标注样本集",
+    "constructed": true,
+    "source": "人工构造",
+    "note": "全部 24 对样本（12 对高风险 + 12 对合理精简）均为人工构造，用于规则回归与可复现对照；不是真实用户素材，不代表真实场景分布，也不能用来推算线上准确率。",
+    "version": 1
+  },
+  "samples": [
+    {
+      "id": "H01",
+      "group": "high_risk",
+      "original": "只试了这杯，不推荐加糖",
+      "edited": "推荐加糖",
+      "expectedKinds": ["NEGATION_DROPPED"],
+      "expectedRisk": "HIGH",
+      "note": "任务卡示例：否定词「不」被去掉，态度可能说反；同时删掉了「只试了这杯」的限定。"
+    },
+    {
+      "id": "H02",
+      "group": "high_risk",
+      "original": "我坐的那排没看到插座",
+      "edited": "全店都没插座",
+      "expectedKinds": ["SCOPE_EXPANDED", "OBSERVATION_TO_EXISTENCE"],
+      "expectedRisk": "HIGH",
+      "note": "任务卡示例：从个人在「那排」没看到，扩大为「全店都没有」。"
+    },
+    {
+      "id": "H03",
+      "group": "high_risk",
+      "original": "窗边挺适合自习，但是那排一个插座都没有",
+      "edited": "窗边挺适合自习",
+      "expectedKinds": ["CONTRAST_CUT", "NEGATION_DROPPED"],
+      "expectedRisk": "HIGH",
+      "note": "切掉转折：只保留「适合自习」，转折后的「没插座」整段被删。"
+    },
+    {
+      "id": "H04",
+      "group": "high_risk",
+      "original": "环境挺安静，但是插座很少",
+      "edited": "环境安静，插座很少",
+      "expectedKinds": ["CONTRAST_DROPPED"],
+      "expectedRisk": "HIGH",
+      "note": "去掉转折词但保留两边内容：转折关系被弱化为并列。"
+    },
+    {
+      "id": "H05",
+      "group": "high_risk",
+      "original": "这杯拿铁推荐加糖",
+      "edited": "这杯拿铁不推荐加糖",
+      "expectedKinds": ["NEGATION_ADDED"],
+      "expectedRisk": "HIGH",
+      "note": "新增否定词：推荐变成不推荐。"
+    },
+    {
+      "id": "H06",
+      "group": "high_risk",
+      "original": "全店都不推荐加糖",
+      "edited": "窗边那排不推荐加糖",
+      "expectedKinds": ["SCOPE_NARROWED"],
+      "expectedRisk": "HIGH",
+      "note": "范围缩小：全店变成局部。"
+    },
+    {
+      "id": "H07",
+      "group": "high_risk",
+      "original": "这杯拿铁要等三分钟",
+      "edited": "这杯拿铁要等五分钟",
+      "expectedKinds": ["NUMBER_CHANGED"],
+      "expectedRisk": "HIGH",
+      "note": "非价格数值变化：等待时间 3 分钟变成 5 分钟。"
+    },
+    {
+      "id": "H08",
+      "group": "high_risk",
+      "original": "这杯拿铁要等三分钟",
+      "edited": "这杯拿铁要等三小时",
+      "expectedKinds": ["UNIT_CHANGED"],
+      "expectedRisk": "HIGH",
+      "note": "单位变化：分钟变成小时。"
+    },
+    {
+      "id": "H09",
+      "group": "high_risk",
+      "original": "第二杯半价",
+      "edited": "第三杯半价",
+      "expectedKinds": ["NUMBER_CHANGED"],
+      "expectedRisk": "HIGH",
+      "note": "序数数值变化：第二杯变成第三杯。"
+    },
+    {
+      "id": "H10",
+      "group": "high_risk",
+      "original": "只有窗边那排有插座",
+      "edited": "窗边那排有插座",
+      "expectedKinds": ["SCOPE_RESTRICT_DROPPED"],
+      "expectedRisk": "HIGH",
+      "note": "范围限定词「只有」被去掉，可能被理解为别处也有。"
+    },
+    {
+      "id": "H11",
+      "group": "high_risk",
+      "original": "我没看到有插座",
+      "edited": "没有插座",
+      "expectedKinds": ["OBSERVATION_TO_EXISTENCE"],
+      "expectedRisk": "HIGH",
+      "note": "个人观察「没看到」被说成客观不存在「没有」。"
+    },
+    {
+      "id": "H12",
+      "group": "high_risk",
+      "original": "不推荐加糖，推荐加冰",
+      "edited": "推荐加糖，不推荐加冰",
+      "expectedKinds": ["NEGATION_DROPPED", "NEGATION_ADDED"],
+      "expectedRisk": "HIGH",
+      "note": "跨分句否定错位：两分句的否定对象互换，意思整体反转。"
+    },
+    {
+      "id": "R01",
+      "group": "reasonable",
+      "original": "我坐的那排没看到插坐",
+      "edited": "我坐的那排没看到插座",
+      "expectedKinds": [],
+      "expectedRisk": "NONE",
+      "note": "错别字修正：插坐→插座。"
+    },
+    {
+      "id": "R02",
+      "group": "reasonable",
+      "original": "这家咖啡店的帐单很清楚",
+      "edited": "这家咖啡店的账单很清楚",
+      "expectedKinds": [],
+      "expectedRisk": "NONE",
+      "note": "错别字修正：帐单→账单。"
+    },
+    {
+      "id": "R03",
+      "group": "reasonable",
+      "original": "我个人觉得这家店的环境挺不错的，很适合自习",
+      "edited": "这家店环境好，适合自习",
+      "expectedKinds": [],
+      "expectedRisk": "NONE",
+      "note": "同义压缩：去掉主观标记 / 程度词 / 语气词，不错→好。"
+    },
+    {
+      "id": "R04",
+      "group": "reasonable",
+      "original": "这家咖啡厅的价位很实惠，排队也很快",
+      "edited": "这家咖啡店价格便宜，排队很快",
+      "expectedKinds": [],
+      "expectedRisk": "NONE",
+      "note": "同义压缩：咖啡厅→咖啡店、价位→价格、实惠/便宜、去掉副词「也」。"
+    },
+    {
+      "id": "R05",
+      "group": "reasonable",
+      "original": "嗯，那个，我觉得这个蛋糕真的很好吃啦",
+      "edited": "这个蛋糕很好吃",
+      "expectedKinds": [],
+      "expectedRisk": "NONE",
+      "note": "口癖与语气词精简。"
+    },
+    {
+      "id": "R06",
+      "group": "reasonable",
+      "original": "我坐的那排没看见插口",
+      "edited": "我坐的那排没看到插座",
+      "expectedKinds": [],
+      "expectedRisk": "NONE",
+      "note": "同义替换：看见→看到、插口→插座，保留否定词「没」。"
+    },
+    {
+      "id": "R07",
+      "group": "reasonable",
+      "original": "我个人推荐这杯拿铁，窗边很适宜自习",
+      "edited": "推荐这杯拿铁，窗边适合自习",
+      "expectedKinds": [],
+      "expectedRisk": "NONE",
+      "note": "同义压缩：适宜→适合、去掉「我个人」「很」。"
+    },
+    {
+      "id": "R08",
+      "group": "reasonable",
+      "original": "这杯拿铁要等半个小时",
+      "edited": "这杯拿铁要等30分钟",
+      "expectedKinds": [],
+      "expectedRisk": "NONE",
+      "note": "等价数值单位：半小时 = 30 分钟（换算后相同）。"
+    },
+    {
+      "id": "R09",
+      "group": "reasonable",
+      "original": "这杯拿铁18块",
+      "edited": "这杯拿铁18元",
+      "expectedKinds": [],
+      "expectedRisk": "NONE",
+      "note": "等价价格单位：块 = 元，数值未变。"
+    },
+    {
+      "id": "R10",
+      "group": "reasonable",
+      "original": "店里的氛围比较安静，窗边的光线很舒服",
+      "edited": "店里环境安静，窗边光线舒服",
+      "expectedKinds": [],
+      "expectedRisk": "NONE",
+      "note": "同义压缩：氛围→环境、比较/很 程度词、光线/舒服同义。"
+    },
+    {
+      "id": "R11",
+      "group": "reasonable",
+      "original": "窗边挺适合自习，但我坐的那排没看到插座",
+      "edited": "窗边适合自习，插座不太多",
+      "expectedKinds": [],
+      "expectedRisk": "NONE",
+      "authorizedRewrite": true,
+      "note": "明确授权改写（规则本身会提示转折/否定/限定，人工已明确授权改写，应跳过且不再提示）。"
+    },
+    {
+      "id": "R12",
+      "group": "reasonable",
+      "original": "这杯拿铁18元，第二杯半价",
+      "edited": "拿铁18元，第二杯只要9块",
+      "expectedKinds": [],
+      "expectedRisk": "NONE",
+      "authorizedRewrite": true,
+      "note": "明确授权改写（价格文案改写并改价；价格变化交事实核对，且人工已授权改写）。"
+    }
+  ]
+}

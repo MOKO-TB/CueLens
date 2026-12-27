@@ -6,21 +6,23 @@ import org.json.JSONObject
 /**
  * 回执 JSON 输出与可验证性（纯 Kotlin / org.json，JVM 与 Android 通用）。
  *
- * JSON 采用「信封 + 内容」结构：
+ * JSON 采用「信封 + 内容」结构（schemaVersion 2 起新增信封级 signature 数字签名块）：
  * ```
  * {
  *   "schema": "cuelens.creation-receipt",
- *   "schemaVersion": 1,
+ *   "schemaVersion": 2,
  *   "receiptNo": "CLR-20261220-XXXXXXXXXXXX",
  *   "contentHash": "<64 位小写十六进制 SHA-256>",
  *   "hashAlgorithm": "SHA-256",
  *   "generatedAt": "2026-12-20T01:39:36Z",
  *   "verification": { ... 核验规则与 MP4 键名 ... },
+ *   "signature": { ... ECDSA P-256 签名 / 公钥 SPKI / 公钥指纹；未签名时 signed=false + 原因 ... },
  *   "content": { ... 全部被哈希字段（含 receiptNo / generatedAt / 素材 SHA-256 / 事实 / 章节 / AI 声明 ...）... }
  * }
  * ```
  * 校验规则：`contentHash == SHA-256(UTF-8(CreationReceiptCanonicalJson.canonical(content)))`，
  * 且外层 `receiptNo` / `generatedAt` 必须与 `content` 中同名字段一致。
+ * 签名校验（含旧版 v1 兼容）见 [ReceiptSignatureVerifier]；signature 块不参与 contentHash（避免自签循环）。
  */
 object CreationReceiptJson {
 
@@ -266,6 +268,21 @@ object CreationReceiptJson {
         )
         .put("mp4MetadataKeys", stringArray(CreationReceiptBuilder.MP4_METADATA_KEYS))
         .put("mp4MetadataScope", "MP4 metadata 只写入回执编号与 AI 辅助声明等导出时已确定的键值；contentHash 与成片 SHA-256 在导出后生成，不写入 MP4。")
+        .put("signatureAlgorithm", ReceiptSignatureCodec.ALGORITHM)
+        .put("signatureCurve", ReceiptSignatureCodec.CURVE)
+        .put("signaturePayloadSpec", ReceiptSignatureCodec.PAYLOAD_SPEC)
+        .put(
+            "signatureRule",
+            "signature.signed=true 时：按 payloadSpec 以外层 receiptNo 与 contentHash 构造 UTF-8 签名原文，" +
+                "用 signature.publicKeySpki（X.509 SubjectPublicKeyInfo，Base64 解码）还原 EC P-256 公钥，" +
+                "以 SHA256withECDSA 验证 signature.signature（ASN.1 DER，Base64）；" +
+                "SHA-256(公钥 SPKI DER) 应等于 signature.publicKeyFingerprint（64 位小写十六进制）。"
+        )
+        .put(
+            "legacyCompatibility",
+            "schemaVersion 1 的旧版回执无 signature 字段，仍可按 contentHash 规则校验内容完整性；" +
+                "signed=false 的回执如实标注未签名原因，同样只校验内容哈希。"
+        )
 
     /** 完整 JSON 信封对象。 */
     fun toEnvelopeJson(receipt: CreationReceipt): JSONObject = JSONObject()
@@ -276,6 +293,7 @@ object CreationReceiptJson {
         .put("hashAlgorithm", CreationReceiptBuilder.HASH_ALGORITHM)
         .put("generatedAt", receipt.generatedAtIso)
         .put("verification", verificationInfoJson())
+        .put("signature", ReceiptSignatureCodec.toJson(receipt.signature))
         .put("content", receipt.toContentJson())
 
     /** 便于阅读的格式化 JSON（字段保持插入顺序，2 空格缩进，末尾换行）。 */
@@ -283,8 +301,9 @@ object CreationReceiptJson {
         CreationReceiptCanonicalJson.pretty(toEnvelopeJson(receipt)) + "\n"
 
     /**
-     * 核验一份 JSON 回执：重新解析 content、规范化并计算 SHA-256，与 contentHash 及外层字段比对。
-     * 可检测对回执任何字段（项目、素材哈希、事实、章节、AI 声明、回执编号等）的改动。
+     * 核验一份 JSON 回执的内容哈希：重新解析 content、规范化并计算 SHA-256，与 contentHash 及外层字段比对。
+     * 可检测对回执任何被哈希字段（项目、素材哈希、事实、章节、AI 声明、回执编号等）的改动。
+     * 兼容 schemaVersion 1（旧版无签名）与 2（含签名块）；签名 / 指纹校验见 [ReceiptSignatureVerifier.verify]。
      */
     fun verifyReceiptJson(raw: String): ReceiptVerificationResult {
         val root = runCatching { JSONObject(raw) }.getOrNull()
@@ -298,7 +317,7 @@ object CreationReceiptJson {
         if (root.optString("schema") != CreationReceiptBuilder.RECEIPT_SCHEMA) {
             errors += "schema 不匹配：${root.optString("schema")}"
         }
-        if (root.optInt("schemaVersion", -1) != CreationReceiptBuilder.RECEIPT_SCHEMA_VERSION) {
+        if (root.optInt("schemaVersion", -1) !in CreationReceiptBuilder.SUPPORTED_SCHEMA_VERSIONS) {
             errors += "schemaVersion 不受支持：${root.opt("schemaVersion")}"
         }
         if (root.optString("hashAlgorithm") != CreationReceiptBuilder.HASH_ALGORITHM) {

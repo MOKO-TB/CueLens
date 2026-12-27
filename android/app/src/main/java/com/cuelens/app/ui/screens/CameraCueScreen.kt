@@ -1,5 +1,17 @@
 package com.cuelens.app.ui.screens
 
+import com.cuelens.app.camera.CaptureQualityAssistant
+import com.cuelens.app.camera.CaptureQualityAssistantState
+import com.cuelens.app.camera.CaptureQualitySignals
+import com.cuelens.app.camera.CaptureSaveFeedbackLogic
+import com.cuelens.app.camera.CaptureSaveFeedbackState
+import com.cuelens.app.camera.RecordingQualityTracker
+import com.cuelens.app.camera.TakeQualitySummary
+import com.cuelens.app.camera.TakeReviewAdvisor
+import com.cuelens.app.camera.ViewfinderCleanModeLogic
+import com.cuelens.app.audioquality.CaptureAudioQualityAction
+import com.cuelens.app.audioquality.CaptureAudioQualityCardState
+import com.cuelens.app.ui.components.CaptureTakeReviewOverlay
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -27,6 +39,7 @@ import android.util.Base64
 import android.view.MotionEvent
 import android.view.Surface
 import android.view.WindowManager
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -74,7 +87,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -161,13 +176,16 @@ import com.cuelens.app.command.VoiceCommandSource
 import com.cuelens.app.command.VoiceCommandTargetResolver
 import com.cuelens.app.command.VoiceSlotOption
 import com.cuelens.app.camera.LightRadarEngine
+import com.cuelens.app.camera.MotionIntent
 import com.cuelens.app.camera.PreRollCheckEngine
 import com.cuelens.app.camera.SocialSafeZone
+import com.cuelens.app.camera.StableRangeEvidence
 import com.cuelens.app.autotag.VoiceAutoTagEngine
 import com.cuelens.app.movement.CameraMovementEngine
 import com.cuelens.app.movement.CorridorStatus
 import com.cuelens.app.movement.MovementCoachState
 import com.cuelens.app.movement.MovementSample
+import com.cuelens.app.movement.MovementType
 import com.cuelens.app.timelapse.CaptureTimelapseMode
 import com.cuelens.app.timelapse.TimelapseEncoder
 import com.cuelens.app.timelapse.TimelapseSessionState
@@ -257,6 +275,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.sqrt
 
+@kotlin.OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun CameraCueScreen(
     project: ProjectEntity?,
@@ -277,7 +296,10 @@ fun CameraCueScreen(
     feedbackMessage: String? = null,
     onDismissFeedback: () -> Unit = {},
     onLiveMetrics: (FrameMetrics) -> Unit,
-    onClipSaved: (filePath: String, durationMs: Long, voiceNote: String, bookmarksJson: String) -> Unit,
+    /** [audioExpected] 为 false 表示本次刻意静音（未开启麦克风 / 定格合成无音轨），R14 停录回顾与 P05 收音检查按静音意图保留。 */
+    onClipSaved: (ticket: com.cuelens.app.capture.CaptureTicket?, filePath: String, durationMs: Long, voiceNote: String, bookmarksJson: String, captureMetrics: FrameMetrics?, stableEvidence: StableRangeEvidence?, audioExpected: Boolean) -> Unit,
+    /** 任务卡 01：录制开始时立即登记项目 / 分镜 / 本次补拍任务标识，保存时只认票据上的项目。 */
+    onBeginCapture: () -> com.cuelens.app.capture.CaptureTicket? = { null },
     onAttachVoiceNote: (clipId: Long, voiceNote: String) -> Unit,
     onImportFromGallery: (List<Uri>) -> Unit,
     onToggleEarphoneHints: (Boolean) -> Unit,
@@ -285,12 +307,20 @@ fun CameraCueScreen(
     onAnalyzeLiveFrame: (String) -> Unit = {},
     onGoProjects: () -> Unit,
     onGoEdit: () -> Unit,
+    reshootTitle: String? = null,
+    reshootDetail: String? = null,
+    reshootStableTargetMs: Long? = null,
+    isSavingGuidedClip: Boolean = false,
     onOpenStoryboard: () -> Unit = {},
     initialProMode: Boolean = false,
     proModeLaunchNonce: Int = 0,
     voiceCommandEnabled: Boolean = true,
     onToggleVoiceCommand: (Boolean) -> Unit = {},
-    onRegisterCameraKeyHandler: (((Int) -> Boolean)?) -> Unit = {}
+    onApplyColorLut: (ColorLutPreset) -> Unit = {},
+    onRegisterCameraKeyHandler: (((Int) -> Boolean)?) -> Unit = {},
+    /** R14：P05 收音检查状态；在随拍页停录后与画面摘要合并成紧凑回顾卡（非随拍页仍由 MainActivity 浮层展示）。 */
+    captureAudioQualityCard: CaptureAudioQualityCardState = CaptureAudioQualityCardState.Hidden,
+    onCaptureAudioQualityAction: (CaptureAudioQualityAction, Long?) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -466,8 +496,23 @@ fun CameraCueScreen(
     var videoCapture by remember { mutableStateOf<VideoCapture<Recorder>?>(null) }
     var analysisUseCase by remember { mutableStateOf<ImageAnalysis?>(null) }
     var activeRecording by remember { mutableStateOf<Recording?>(null) }
+    var stoppingRecording by remember { mutableStateOf(false) }
+    // 当前这段录制的票据：起录时生成并落盘，Finalize 回调保存时随回调传入，避免读到切项目后的状态或重复起录。
+    var captureTicket by remember { mutableStateOf<com.cuelens.app.capture.CaptureTicket?>(null) }
     var recordingStartMs by remember { mutableLongStateOf(0L) }
     var recordingElapsedSec by remember { mutableIntStateOf(0) }
+    var recordingQuality by remember { mutableStateOf<RecordingQualityTracker?>(null) }
+    var stableTakeMs by remember { mutableLongStateOf(0L) }
+    val currentRecordingMetrics by rememberUpdatedState(liveMetrics)
+    var expandReshoot by remember(reshootTitle) { mutableStateOf(false) }
+
+    // R14 现场拍摄质量助手：只消费既有分析帧（liveMetrics）与开拍前体检（preRollReport），不新开相机 / 麦克风。
+    val qualityAssistant = remember { CaptureQualityAssistant() }
+    var qualityAssistantState by remember { mutableStateOf(CaptureQualityAssistantState()) }
+    var lastTakeSummary by remember { mutableStateOf<TakeQualitySummary?>(null) }
+    var recordingPaused by remember { mutableStateOf(false) }
+    // 本次录制是否带声音（false = 刻意静音：未授予麦克风 / 定格合成无音轨），供停录回顾与 P05 按静音意图处理。
+    var takeAudioExpected by remember { mutableStateOf(true) }
 
     var cameraHudNote by remember { mutableStateOf<String?>(null) }
     // 自研 ONNX 景别/美学模型路由器（进程级缓存；资产缺失/校验失败/推理异常时自动回退现有 EdgeINT8-MLP + 启发式）
@@ -481,7 +526,7 @@ fun CameraCueScreen(
     var slotsExpanded by remember { mutableStateOf(false) }
     var telemetryExpanded by remember { mutableStateOf(false) }
     var showGridAndLevel by remember { mutableStateOf(true) }
-    var showTeleprompter by remember { mutableStateOf(true) }
+    var showTeleprompter by remember(isTablet) { mutableStateOf(isTablet) }
     val activeBookmarks = remember { mutableStateListOf<Long>() }
 
     // ------------------------------------------------------------------
@@ -592,11 +637,25 @@ fun CameraCueScreen(
                         }
 
                         VoiceCommandAction.LOCK_SLOT -> {
+                            // 任务卡 02：语音选镜读取统一计划（与手机 / 平板 / 耳机 / 局域网遥控 / 首页 / 收工检查同源）。
                             val target = VoiceCommandTargetResolver.resolveLockTarget(
-                                slots = slots.map { VoiceSlotOption(it.id, it.title, it.orderIndex, it.isCompleted) },
+                                slots = slots.map { slot ->
+                                    val goalState = gapRadar.slotStates.firstOrNull { it.slotId == slot.id }
+                                    VoiceSlotOption(
+                                        id = slot.id,
+                                        title = slot.title,
+                                        orderIndex = slot.orderIndex,
+                                        isCompleted = goalState?.goalConfirmed ?: slot.isCompleted,
+                                        covered = goalState?.covered ?: (slot.id in gapRadar.coveredSlotIds),
+                                        confirmed = goalState?.goalConfirmed ?: (slot.id in gapRadar.confirmedSlotIds)
+                                    )
+                                },
                                 lockedSlotId = lockedSlotId,
                                 liveDirectorMatchedTitle = liveDirectorHint?.takeIf { !it.isError }?.matchedSlotTitle,
-                                gapRadarSuggestedTitle = gapRadar.nextSuggestedSlotTitle
+                                gapRadarSuggestedTitle = gapRadar.nextSuggestedSlotTitle,
+                                unifiedNextSlotId = gapRadar.nextSuggestedSlotId,
+                                unifiedNextIsOptionalRetake = gapRadar.nextShotIsOptionalRetake,
+                                unifiedNextBasisLabel = gapRadar.nextShotBasisLabel
                             )
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             if (target == null) {
@@ -669,6 +728,35 @@ fun CameraCueScreen(
     var showFramingCoach by remember {
         mutableStateOf(cameraPrefs.getBoolean(PREF_KEY_FRAMING_COACH, true))
     }
+    // 任务卡 03：取景器纯净模式（可恢复；收起网格 / 构图箭头 / 引导条，录制状态、停止按钮与重要错误始终可见）
+    var cleanViewfinder by remember {
+        mutableStateOf(
+            ViewfinderCleanModeLogic.restorePersisted(
+                cameraPrefs.getBoolean(ViewfinderCleanModeLogic.PREF_KEY_CLEAN_VIEWFINDER, false)
+            )
+        )
+    }
+    val setCleanViewfinder: (Boolean) -> Unit = { next ->
+        cleanViewfinder = next
+        cameraPrefs.edit().putBoolean(ViewfinderCleanModeLogic.PREF_KEY_CLEAN_VIEWFINDER, next).apply()
+    }
+    // 返回键先退出纯净模式（再按一次才离开取景页）
+    BackHandler(enabled = cleanViewfinder) {
+        setCleanViewfinder(false)
+    }
+    // 连续保存简短反馈（约 1.8 秒自动消失，后一条替换前一条；不写入常驻场记横幅）
+    var saveFeedback by remember { mutableStateOf<CaptureSaveFeedbackState?>(null) }
+    var saveFeedbackVisible by remember { mutableStateOf(false) }
+    LaunchedEffect(saveFeedback) {
+        if (saveFeedback != null && saveFeedbackVisible) {
+            delay(CaptureSaveFeedbackLogic.DISPLAY_MS)
+            saveFeedbackVisible = false
+        }
+    }
+    // 手机「现场提示」开关（提到顶层：R14 质量助手与手机工具面板共用同一开关，关闭时隐藏建议且不消耗冷却）
+    var showQuickCue by remember {
+        mutableStateOf(cameraPrefs.getBoolean("camera_phone_show_quick_cue", true))
+    }
 
     // ------------------------------------------------------------------
     // Wave 1 现场增强：
@@ -716,8 +804,50 @@ fun CameraCueScreen(
     }
     var showClapperboard by remember { mutableStateOf(false) }
     var clapperTakeNumber by remember { mutableIntStateOf(1) }
+
+    // 情境感知五幕剧情状态机（端侧多传感规则融合，非 AI 模型）
+    var showContextDirector by remember {
+        mutableStateOf(cameraPrefs.getBoolean("camera_context_director_enabled", true))
+    }
+    val contextDirectorEngine = remember { com.cuelens.app.contextdirector.ContextDirectorEngine() }
+    var contextDirectorState by remember { mutableStateOf<com.cuelens.app.contextdirector.ContextDirectorState?>(null) }
+
+    // 参考大片 / 手绘草图取景教练（纯端侧 CV 统计，非生成式模型）
+    var showReferenceCoachDialog by remember { mutableStateOf(false) }
+    var referenceBlueprint by remember { mutableStateOf<com.cuelens.app.refcoach.ReferenceShotBlueprint?>(null) }
+    var referenceOverlayBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var referenceOverlayOpacity by remember { mutableFloatStateOf(0.55f) }
+
+    // 双机实时「无线导演监视器」机位广播端
+    var confirmDirectorHosting by remember { mutableStateOf(false) }
+    var directorHosting by remember { mutableStateOf(false) }
+    var directorHostInfo by remember { mutableStateOf("") }
+    var directorWhisperBanner by remember { mutableStateOf<String?>(null) }
+    val directorPreviewJpegRef = remember { java.util.concurrent.atomic.AtomicReference<ByteArray?>(null) }
+    val directorServerRef = remember { mutableStateOf<com.cuelens.app.sync.DirectorMonitorServer?>(null) }
+    val directorStatusRef = remember {
+        java.util.concurrent.atomic.AtomicReference(com.cuelens.app.sync.DirectorCameraStatus())
+    }
     val movementEngine = remember { CameraMovementEngine() }
     var movementCoachState by remember { mutableStateOf(MovementCoachState()) }
+    // 任务卡 05：运动意图（来自传感器运镜教练的恒速走廊 / 转场镜头推断）随分析帧一起交给稳定区间跟踪器；
+    // 刻意运镜（横摇 / 俯仰 / 环绕 / 推拉 / 转场）不会仅因画面移动被降为废片。
+    val deliberateMotionIntent = remember(movementCoachState, liveMetrics.inferredShotType) {
+        val coach = movementCoachState
+        when {
+            coach.status == CorridorStatus.SMOOTH_IN_CORRIDOR && coach.detectedType != MovementType.STATIC &&
+                coach.currentSpeed >= 0.09f -> when (coach.detectedType) {
+                MovementType.PAN -> MotionIntent.PAN
+                MovementType.TILT -> MotionIntent.TILT
+                MovementType.DOLLY_WALK -> MotionIntent.DOLLY_WALK
+                MovementType.ORBIT -> MotionIntent.ORBIT
+                MovementType.STATIC -> MotionIntent.STATIC
+            }
+            liveMetrics.inferredShotType == com.cuelens.app.model.ShotType.TRANSITION -> MotionIntent.PAN
+            else -> MotionIntent.NONE
+        }
+    }
+    val latestDeliberateMotion by rememberUpdatedState(deliberateMotionIntent)
     var lastMovementUiPushMs by remember { mutableLongStateOf(0L) }
     var lastMovementHapticMs by remember { mutableLongStateOf(0L) }
     val framingCoachTracker = remember { FramingCoachTracker() }
@@ -755,6 +885,30 @@ fun CameraCueScreen(
     var vuTick by remember { mutableIntStateOf(0) }
     val storageSummary = remember(clips.size, activeRecording != null) {
         ProCameraController.queryStorageSummary(context)
+    }
+    // 每 10 秒刷新一次电池与热状态 IPC，避免录中每秒跨进程查询引发微卡顿。
+    // 提到顶层后同时供开拍前体检条与 R14 质量助手（硬件提醒：存储 / 温控 / 电量）复用，不新增采集。
+    val preRollBucket = recordingElapsedSec / 10
+    val preRollBattery = remember(preRollBucket, clips.size) {
+        val intent = runCatching { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
+        val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100)?.takeIf { it > 0 } ?: 100
+        if (level >= 0) (level * 100 / scale) else -1
+    }
+    val preRollThermal = remember(preRollBucket, clips.size) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            runCatching { pm?.currentThermalStatus ?: 0 }.getOrDefault(0)
+        } else 0
+    }
+    val preRollReport = remember(preRollBattery, preRollThermal, storageSummary.second, liveMetrics.sharpnessScore, liveMetrics.stabilityScore) {
+        PreRollCheckEngine.evaluate(
+            batteryPercent = preRollBattery,
+            thermalStatus = preRollThermal,
+            freeStorageGb = storageSummary.second.toFloat(),
+            sharpnessScore = liveMetrics.sharpnessScore,
+            stabilityScore = liveMetrics.stabilityScore
+        )
     }
 
     LaunchedEffect(boundCamera, proSettings) {
@@ -1051,6 +1205,89 @@ fun CameraCueScreen(
     val latestThumb = clips.lastOrNull { it.thumbnailPath.isNotBlank() }?.thumbnailPath.orEmpty()
     val lockedSlot = slots.firstOrNull { it.id == lockedSlotId }
     val isRecording = activeRecording != null
+    androidx.activity.compose.BackHandler(enabled = isRecording) {
+        if (!stoppingRecording) {
+            stoppingRecording = true
+            activeRecording?.stop()
+        }
+    }
+
+    // R14 停录后回顾：只有后台收音结果已返回、且当前未在录制 / 保存时，才把画面摘要与收音结论合并显示。
+    val audioQualityResult = captureAudioQualityCard as? CaptureAudioQualityCardState.Result
+    val postTakeReview = remember(
+        captureAudioQualityCard,
+        lastTakeSummary,
+        takeAudioExpected,
+        isRecording,
+        stoppingRecording,
+        recordingStarted,
+        isSavingGuidedClip
+    ) {
+        if (audioQualityResult == null || isRecording || stoppingRecording || recordingStarted || isSavingGuidedClip) {
+            null
+        } else {
+            TakeReviewAdvisor.build(
+                live = lastTakeSummary,
+                audio = audioQualityResult.assessment,
+                durationMs = audioQualityResult.request.sourceDurationMs,
+                deliberateSilence = !takeAudioExpected
+            ).takeIf { it.show }
+        }
+    }
+
+    // R14 现场拍摄质量助手采样：每 250ms 读取一次既有分析帧（liveMetrics），不额外打开相机 / 麦克风。
+    // 分析帧未更新超过 900ms、暂停、退后台、纯净取景、关闭「现场提示」或回顾卡显示时保持未知 / 隐藏，不消耗冷却。
+    val latestQualityFrame by rememberUpdatedState(liveMetrics)
+    val latestPreRollReport by rememberUpdatedState(preRollReport)
+    val latestReviewVisible by rememberUpdatedState(postTakeReview != null)
+    val latestTablet by rememberUpdatedState(isTablet)
+    LaunchedEffect(qualityAssistant) {
+        var lastFrameRef: FrameMetrics? = null
+        var lastFreshAtMs = 0L
+        var lastFacing = useFrontCamera
+        while (isActive) {
+            val now = SystemClock.elapsedRealtime()
+            val frame = latestQualityFrame
+            if (useFrontCamera != lastFacing) {
+                // 前后镜头切换：旧镜头的帧不再计入新鲜度，等新镜头分析帧到达后再重新累计。
+                lastFacing = useFrontCamera
+                lastFrameRef = null
+                lastFreshAtMs = 0L
+            }
+            if (frame !== lastFrameRef && frame.inferenceTimeMs > 0f) {
+                lastFrameRef = frame
+                lastFreshAtMs = now
+            }
+            val fresh = frame.inferenceTimeMs > 0f && lastFreshAtMs > 0L &&
+                now - lastFreshAtMs <= CaptureQualityAssistant.STALE_AFTER_MS
+            val hiddenByUi = cleanViewfinder || (!latestTablet && !showQuickCue) || !lifecycleStarted || latestReviewVisible
+            qualityAssistantState = when {
+                hiddenByUi -> qualityAssistant.setUiSuppressed(true, now)
+                recordingPaused -> qualityAssistant.onRecordingPaused(now)
+                fresh -> {
+                    qualityAssistant.setUiSuppressed(false, now)
+                    qualityAssistant.observe(
+                        CaptureQualitySignals.fromFrame(
+                            frame = frame,
+                            timeMs = now,
+                            deliberateMotion = latestDeliberateMotion.deliberate,
+                            preRollReport = latestPreRollReport
+                        )
+                    )
+                }
+                else -> {
+                    qualityAssistant.setUiSuppressed(false, now)
+                    qualityAssistant.onSignalLost(now)
+                }
+            }
+            delay(250L)
+        }
+    }
+
+    // 前后镜头切换：清空旧镜头结论与冷却，保留用户的静音 / 隐藏选择（新镜头需重新连续确认）。
+    LaunchedEffect(useFrontCamera) {
+        qualityAssistantState = qualityAssistant.onCameraSwitch(SystemClock.elapsedRealtime())
+    }
 
     // 1) 幽灵叠影接镜：开启后提取上一镜（优先 lastCapturedClipId，否则最后一条有效素材）尾帧 Sobel 轮廓
     val matchCutTargetClip = remember(lastCapturedClipId, clips) {
@@ -1376,53 +1613,132 @@ fun CameraCueScreen(
         }
     }
 
+    LaunchedEffect(recordingStarted, recordingQuality, reshootStableTargetMs) {
+        val quality = recordingQuality ?: return@LaunchedEffect
+        if (!recordingStarted) return@LaunchedEffect
+        while (true) {
+            quality.sample(SystemClock.elapsedRealtime(), currentRecordingMetrics, latestDeliberateMotion)
+            val next = quality.longestStableMs
+            val target = reshootStableTargetMs
+            if (target != null && stableTakeMs < target && next >= target) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+            stableTakeMs = next
+            delay(250L)
+        }
+    }
+
     val onToggleShutter = {
         val vc = videoCapture
-        if (vc != null) {
+        if (vc != null && !isSavingGuidedClip) {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            if (isRecording) {
+            // 直接读取当前状态（而非本次重组捕获的 isRecording 布尔值），连续点按时第二次点按会被忽略。
+            if (activeRecording != null) {
                 // 停录前先释放口令采集，避免与录像收尾争用麦克风；Finalize 后由仲裁自动恢复待机监听
-                voiceCommandListener.suspendCapture()
-                activeRecording?.stop()
-                activeRecording = null
+                if (!stoppingRecording) {
+                    stoppingRecording = true
+                    voiceCommandListener.suspendCapture()
+                    activeRecording?.stop()
+                }
+            } else if (captureTicket != null || recordingStarted || stoppingRecording) {
+                // 起录请求尚未得到 Finalize：忽略重复点按，避免同时开启两段录制产生重复片段。
             } else {
-                val dir = File(context.filesDir, "clips").apply { if (!exists()) mkdirs() }
-                val outFile = File(dir, "clip_${System.currentTimeMillis()}.mp4")
-                val outputOptions = FileOutputOptions.Builder(outFile).build()
-                recordingStartMs = System.currentTimeMillis()
-                activeBookmarks.clear()
-                if (showMovementCoach) movementEngine.reset()
-                recordingStarted = false
-                // 起录前先释放口令采集，保证 CameraX 录像音频链路先拿到麦克风；
-                // 收到 Start 事件后仲裁切到 LISTENING_SHARED，用独立 16kHz 采集与录像同应用共享麦克风
-                voiceCommandListener.suspendCapture()
-                val pending = vc.output
-                    .prepareRecording(context, outputOptions)
-                    .let { p -> if (hasAudioPerm) p.withAudioEnabled() else p }
-                activeRecording = pending.start(ContextCompat.getMainExecutor(context)) { event ->
-                    if (event is VideoRecordEvent.Start) {
-                        recordingStarted = true
-                    }
-                    if (event is VideoRecordEvent.Finalize) {
-                        recordingStarted = false
-                        val duration = (System.currentTimeMillis() - recordingStartMs).coerceAtLeast(1000L)
-                        if (!event.hasError()) {
-                            val movementSummary = if (showMovementCoach) movementEngine.buildSummary() else null
-                            val autoTaggedNote = VoiceAutoTagEngine.parse(pendingVoiceNote).formattedNote
-                            val noteSnapshot = CameraMovementEngine.appendSummaryTag(autoTaggedNote, movementSummary)
-                            val bmJson = AudioBeatDetector.encodeLongListJson(activeBookmarks.toList())
-                            onClipSaved(outFile.absolutePath, duration, noteSnapshot, bmJson)
-                            pendingVoiceNote = ""
-                            activeBookmarks.clear()
-                            voiceStatusHint = if (movementSummary != null) {
-                                "已保存片段 · ${movementSummary.summaryTag}"
-                            } else {
-                                "已保存片段！点「说场记」或继续拍下一镜"
+                val ticket = onBeginCapture()
+                if (ticket == null) {
+                    cameraHudNote = "请先选择项目后再录制"
+                } else {
+                    captureTicket = ticket
+                    val dir = File(context.filesDir, "clips").apply { if (!exists()) mkdirs() }
+                    val outFile = File(dir, "clip_${System.currentTimeMillis()}.mp4")
+                    val outputOptions = FileOutputOptions.Builder(outFile).build()
+                    recordingStartMs = System.currentTimeMillis()
+                    // 任务卡 05：用户点按录制时刻（单调时钟），与 CameraX Start 事件一起计算开始延迟并校准采样时间轴。
+                    val requestedAtElapsedMs = SystemClock.elapsedRealtime()
+                    activeBookmarks.clear()
+                    if (showMovementCoach) movementEngine.reset()
+                    recordingStarted = false
+                    val takeQuality = RecordingQualityTracker()
+                    stableTakeMs = 0
+                    recordingQuality = takeQuality
+                    // R14：新一段开始前重置质量助手本次统计与暂停标记；收起上一段可能残留的停录回顾卡（只改界面状态，不删片）。
+                    recordingPaused = false
+                    takeAudioExpected = hasAudioPerm
+                    lastTakeSummary = null
+                    onCaptureAudioQualityAction(CaptureAudioQualityAction.SKIP, null)
+                    // 起录前先释放口令采集，保证 CameraX 录像音频链路先拿到麦克风；
+                    // 收到 Start 事件后仲裁切到 LISTENING_SHARED，用独立 16kHz 采集与录像同应用共享麦克风
+                    voiceCommandListener.suspendCapture()
+                    val pending = vc.output
+                        .prepareRecording(context, outputOptions)
+                        .let { p -> if (hasAudioPerm) p.withAudioEnabled() else p }
+                    try {
+                        activeRecording = pending.start(ContextCompat.getMainExecutor(context)) { event ->
+                            if (event is VideoRecordEvent.Start) {
+                                // 以实际 Start 事件作为采样时间轴起点，并记录点按 → Start 的开始延迟。
+                                val startElapsedMs = SystemClock.elapsedRealtime()
+                                takeQuality.markStart(startElapsedMs, requestedAtElapsedMs)
+                                recordingStarted = true
+                                recordingPaused = false
+                                qualityAssistantState = qualityAssistant.onTakeStarted(startElapsedMs)
                             }
-                        } else {
-                            cameraHudNote = "录制失败 (code=${event.error})"
+                            if (event is VideoRecordEvent.Pause) {
+                                val pauseElapsedMs = SystemClock.elapsedRealtime()
+                                takeQuality.markPause(pauseElapsedMs)
+                                recordingPaused = true
+                                qualityAssistantState = qualityAssistant.onRecordingPaused(pauseElapsedMs)
+                            }
+                            if (event is VideoRecordEvent.Resume) {
+                                val resumeElapsedMs = SystemClock.elapsedRealtime()
+                                takeQuality.markResume(resumeElapsedMs)
+                                recordingPaused = false
+                                qualityAssistantState = qualityAssistant.onRecordingResumed(resumeElapsedMs)
+                            }
+                            if (event is VideoRecordEvent.Finalize) {
+                                val stopElapsedMs = SystemClock.elapsedRealtime()
+                                recordingStarted = false
+                                recordingPaused = false
+                                // R14：收起本次提示并生成画面质量摘要，供停录回顾与收音结果合并显示。
+                                lastTakeSummary = qualityAssistant.onTakeFinished(stopElapsedMs)
+                                qualityAssistantState = qualityAssistant.snapshot()
+                                val ticketForSave = captureTicket
+                                captureTicket = null
+                                val duration = (event.recordingStats.recordedDurationNanos / 1_000_000L)
+                                    .takeIf { it > 0L } ?: (System.currentTimeMillis() - recordingStartMs).coerceAtLeast(1000L)
+                                recordingQuality = null
+                                if (!event.hasError()) {
+                                    val movementSummary = if (showMovementCoach) movementEngine.buildSummary() else null
+                                    val autoTaggedNote = VoiceAutoTagEngine.parse(pendingVoiceNote).formattedNote
+                                    val noteSnapshot = CameraMovementEngine.appendSummaryTag(autoTaggedNote, movementSummary)
+                                    val bmJson = AudioBeatDetector.encodeLongListJson(activeBookmarks.toList())
+                                    // 任务卡 05：录制结束只做一次校准与候选筛选，生成轻量证据（不在帧循环写数据库 / 长期持有整帧）。
+                                    val stableEvidence = runCatching {
+                                        takeQuality.finalize(stopElapsedMs, duration, System.currentTimeMillis())
+                                    }.getOrNull()
+                                    onClipSaved(ticketForSave, outFile.absolutePath, duration, noteSnapshot, bmJson, takeQuality.representativeFrame(), stableEvidence, takeAudioExpected)
+                                    pendingVoiceNote = ""
+                                    activeBookmarks.clear()
+                                    // 任务卡 03：保存后只给简短反馈（约 1.8s 自动消失；连续保存合并为「已连续保存 N 段」），
+                                    // 不再把保存提示写进常驻的场记横幅；口述场记结果仍由说场记流程写入 voiceStatusHint。
+                                    saveFeedback = CaptureSaveFeedbackLogic.afterSave(
+                                        previous = saveFeedback,
+                                        nowMs = SystemClock.elapsedRealtime(),
+                                        durationMs = duration,
+                                        totalClips = clips.size + 1
+                                    )
+                                    saveFeedbackVisible = true
+                                } else {
+                                    cameraHudNote = "录制失败 (code=${event.error})"
+                                }
+                                activeRecording = null
+                                stoppingRecording = false
+                            }
                         }
-                        activeRecording = null
+                    } catch (e: Exception) {
+                        captureTicket = null
+                        recordingQuality = null
+                        recordingPaused = false
+                        lastTakeSummary = null
+                        cameraHudNote = "无法开始录制，请稍后重试"
                     }
                 }
             }
@@ -1447,12 +1763,38 @@ fun CameraCueScreen(
                 }
             }
             EarbudBlindAction.LOCK_NEXT_SLOT -> {
-                val targetSlot = slots.firstOrNull { !it.isCompleted && it.id != lockedSlotId }
-                    ?: slots.firstOrNull { it.id != lockedSlotId }
-                onLockSlot(targetSlot?.id)
+                // 任务卡 02：耳机「锁下一镜」读取统一计划：已锁定时取下一个未完成目标，无缺口时进入可选补拍；
+                // 不再按旧的 isCompleted 字段挑槽位。
+                val targetId = gapRadar.nextSuggestedSlotId
+                val targetSlot = targetId?.let { id -> slots.firstOrNull { it.id == id } }
+                when {
+                    targetId == null -> {
+                        voiceStatusHint = "当前项目暂无分镜目标"
+                        voiceCueManager.speakHintThrottled("当前项目暂无分镜目标", enabled = earbudState.route.isPrivateEarbud)
+                    }
+                    targetId != lockedSlotId -> {
+                        onLockSlot(targetId)
+                        voiceStatusHint = if (gapRadar.nextShotIsOptionalRetake) {
+                            "已进入可选补拍：${targetSlot?.title.orEmpty()}"
+                        } else if (lockedSlotId != null) {
+                            "下一镜（锁定之后）：${targetSlot?.title.orEmpty()}"
+                        } else {
+                            "已锁定下一镜：${targetSlot?.title.orEmpty()}"
+                        }
+                    }
+                    else -> {
+                        // 只剩当前锁定目标：保持锁定，不重复切换，明确提示进入可选补拍。
+                        voiceStatusHint = "其余目标均已有素材，可选补拍「${targetSlot?.title.orEmpty()}」"
+                        voiceCueManager.speakHintThrottled(voiceStatusHint.orEmpty(), enabled = earbudState.route.isPrivateEarbud)
+                    }
+                }
             }
             EarbudBlindAction.SPEAK_NEXT_GAP -> {
-                val msg = gapRadar.nextSuggestedSlotTitle.ifBlank { gapRadar.radarMessage }
+                val msg = if (gapRadar.nextShotIsOptionalRetake) {
+                    "可选补拍：${gapRadar.nextSuggestedSlotTitle.ifBlank { gapRadar.radarMessage }}"
+                } else {
+                    gapRadar.nextSuggestedSlotTitle.ifBlank { gapRadar.radarMessage }
+                }
                 // 由下方 earbudControllerRef 播报（若未接耳机则诚实拦截）
                 voiceCueManager.speakHintThrottled(msg, enabled = earbudState.route.isPrivateEarbud)
             }
@@ -1505,6 +1847,189 @@ fun CameraCueScreen(
         onDispose {
             onRegisterCameraKeyHandler(null)
             earbudController.release()
+            directorServerRef.value?.stop()
+            directorServerRef.value = null
+            referenceOverlayBitmap?.recycle()
+            referenceOverlayBitmap = null
+        }
+    }
+
+    // 情境感知状态机更新（随实时帧指标与槽位完成进度驱动）
+    val currentTemplate = remember(project?.templateName) {
+        runCatching { SceneTemplate.valueOf(project?.templateName ?: SceneTemplate.CUSTOM.name) }
+            .getOrDefault(SceneTemplate.CUSTOM)
+    }
+    LaunchedEffect(showContextDirector, liveMetrics, slots, gapRadar.coveredSlotIds, currentTemplate) {
+        if (!showContextDirector) {
+            contextDirectorState = null
+            return@LaunchedEffect
+        }
+        val coveredSlots = slots.map { slot ->
+            slot.copy(isCompleted = slot.id in gapRadar.coveredSlotIds)
+        }
+        val completedCount = coveredSlots.count { it.isCompleted }
+        val motionIntensity = ((100 - liveMetrics.stabilityScore).coerceIn(0, 100) / 100f)
+        val snap = com.cuelens.app.contextdirector.ContextSensorSnapshot(
+            template = currentTemplate,
+            stabilityScore = liveMetrics.stabilityScore,
+            exposureScore = liveMetrics.exposureScore,
+            colorCastBias = liveMetrics.colorCastBias,
+            lumaMean = if (liveMetrics.meanLuma >= 0) liveMetrics.meanLuma.toFloat() else 128f,
+            motionIntensity = motionIntensity,
+            audioEnergyRms = 0f, // 取景分析未采集声压，不把口述开关当成音频信号。
+            completedSlotCount = completedCount,
+            totalSlotCount = slots.size,
+            currentShotType = liveMetrics.inferredShotType,
+            timestampMs = System.currentTimeMillis()
+        )
+        contextDirectorState = contextDirectorEngine.evaluate(snap, coveredSlots)
+    }
+
+    // 无线导演监看：同步最新机位遥测快照
+    val latestDirectorCommandExecutor = rememberUpdatedState<(com.cuelens.app.sync.DirectorCommand) -> com.cuelens.app.sync.DirectorCommandAck> { cmd ->
+        val mainExecutor = ContextCompat.getMainExecutor(context)
+        when (cmd.type) {
+            com.cuelens.app.sync.DirectorCommandType.TOGGLE_RECORD -> {
+                mainExecutor.execute { if (directorHosting && lifecycleStarted) onToggleShutter() }
+                com.cuelens.app.sync.DirectorCommandAck(true, "已切换录制状态")
+            }
+            com.cuelens.app.sync.DirectorCommandType.MARK_HIGHLIGHT -> {
+                mainExecutor.execute {
+                    if (!directorHosting || !lifecycleStarted) return@execute
+                    if (activeRecording != null) {
+                        val tMs = (System.currentTimeMillis() - recordingStartMs).coerceAtLeast(200L)
+                        activeBookmarks.add(tMs)
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        directorWhisperBanner = "导演已同步打下高光点 (${tMs / 1000f}s)"
+                    } else {
+                        directorWhisperBanner = "导演请求打高光（当前未在录制）"
+                    }
+                }
+                com.cuelens.app.sync.DirectorCommandAck(true, "已收到高光指令")
+            }
+            com.cuelens.app.sync.DirectorCommandType.NEXT_SLOT -> {
+                // 任务卡 02：局域网遥控「下一槽位」读取统一计划（与手机 / 平板 / 耳机 / 语音 / 首页 / 收工检查同源）。
+                mainExecutor.execute {
+                    if (!directorHosting || !lifecycleStarted) return@execute
+                    val targetId = gapRadar.nextSuggestedSlotId
+                    val targetSlot = targetId?.let { id -> slots.firstOrNull { it.id == id } }
+                    when {
+                        targetId == null -> directorWhisperBanner = "导演下一镜：当前项目暂无分镜目标"
+                        targetId != lockedSlotId -> {
+                            onLockSlot(targetId)
+                            directorWhisperBanner = when {
+                                gapRadar.nextShotIsOptionalRetake ->
+                                    "导演进入可选补拍：${targetSlot?.title ?: "自由拍摄"}"
+                                lockedSlotId != null ->
+                                    "导演下一镜（锁定之后）：${targetSlot?.title ?: "自由拍摄"}"
+                                else -> "导演切换槽位：${targetSlot?.title ?: "自由拍摄"}"
+                            }
+                        }
+                        else -> directorWhisperBanner =
+                            "导演下一镜：其余目标均已有素材，可选补拍「${targetSlot?.title ?: "自由拍摄"}」"
+                    }
+                }
+                com.cuelens.app.sync.DirectorCommandAck(true, "已按统一计划切换下一镜")
+            }
+            com.cuelens.app.sync.DirectorCommandType.WHISPER_CUE -> {
+                val msg = cmd.payload.trim().take(48)
+                mainExecutor.execute {
+                    if (!directorHosting || !lifecycleStarted) return@execute
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    directorWhisperBanner = if (msg.isNotBlank()) "导演提示：$msg" else null
+                    if (msg.isNotBlank() && earbudState.route.isPrivateEarbud) {
+                        voiceCueManager.speakHintThrottled(msg, enabled = true)
+                    }
+                }
+                com.cuelens.app.sync.DirectorCommandAck(true, "已送达拍摄者")
+            }
+        }
+    }
+    LaunchedEffect(
+        project?.title, activeRecording, recordingElapsedSec, lockedSlotId,
+        slots, liveMetrics, contextDirectorState, activeBookmarks.size
+    ) {
+        val activeSlotTitle = slots.firstOrNull { it.id == lockedSlotId }?.title.orEmpty()
+        directorStatusRef.set(
+            com.cuelens.app.sync.DirectorCameraStatus(
+                deviceName = Build.MODEL.orEmpty().ifBlank { "CueLens机位" },
+                projectTitle = project?.title.orEmpty(),
+                isRecording = activeRecording != null,
+                recordingElapsedSec = recordingElapsedSec,
+                activeSlotTitle = activeSlotTitle,
+                sharpnessScore = liveMetrics.sharpnessScore,
+                exposureScore = liveMetrics.exposureScore,
+                stabilityScore = liveMetrics.stabilityScore,
+                shotType = liveMetrics.inferredShotType.label,
+                contextPhaseLabel = contextDirectorState?.phaseDisplayLabel.orEmpty(),
+                serverTimeMs = System.currentTimeMillis(),
+                highlightCount = activeBookmarks.size
+            )
+        )
+    }
+    if (confirmDirectorHosting) {
+        CueAlertDialog(
+            onDismissRequest = { confirmDirectorHosting = false },
+            title = { CueDialogTitle(title = "开启无线导演监看？") },
+            text = {
+                Text("同一局域网可发现设备名。配对后，对方能看到低清取景画面、项目名和拍摄状态，并能遥控录制。连接使用明文 HTTP，请仅在可信网络中开启，并只向队友提供 PIN。退到后台自动关闭。")
+            },
+            confirmButton = {
+                CuePrimaryButton("开启监看", onClick = {
+                    confirmDirectorHosting = false
+                    directorHosting = true
+                })
+            },
+            dismissButton = { CueTextAction("取消", onClick = { confirmDirectorHosting = false }) }
+        )
+    }
+    LaunchedEffect(directorHosting, lifecycleStarted) {
+        if (!directorHosting || !lifecycleStarted) {
+            directorHosting = false
+            directorServerRef.value?.stop()
+            directorServerRef.value = null
+            directorPreviewJpegRef.set(null)
+            directorHostInfo = ""
+            return@LaunchedEffect
+        }
+        val server = try {
+            com.cuelens.app.sync.DirectorMonitorServer(
+                deviceName = Build.MODEL.orEmpty().ifBlank { "CueLens机位" },
+                statusProvider = { directorStatusRef.get() },
+                previewJpegProvider = { directorPreviewJpegRef.get() },
+                onCommandReceived = { cmd -> latestDirectorCommandExecutor.value(cmd) }
+            )
+        } catch (e: java.io.IOException) {
+            directorHosting = false
+            directorWhisperBanner = "监看启动失败，请检查局域网连接后重试"
+            return@LaunchedEffect
+        }
+        directorServerRef.value = server
+        val ip = com.cuelens.app.sync.LanRelayTransport.findLocalIpv4Address()
+        directorHostInfo = "$ip:${server.port} · PIN ${server.pairingPin}"
+        // 仅在广播开启期间每 280ms 抓一帧低分 JPEG（320×180 Q60），常态零开销
+        while (isActive && directorHosting) {
+            val bmp = runCatching { previewView.bitmap }.getOrNull()
+            if (bmp != null) {
+                val jpeg = withContext(Dispatchers.Default) {
+                    runCatching {
+                        val scaled = Bitmap.createScaledBitmap(bmp, 320, 180, true)
+                        val baos = ByteArrayOutputStream()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 60, baos)
+                        scaled.recycle()
+                        baos.toByteArray()
+                    }.getOrNull()
+                }
+                bmp.recycle()
+                if (jpeg != null) directorPreviewJpegRef.set(jpeg)
+            }
+            delay(280L)
+        }
+    }
+    LaunchedEffect(directorWhisperBanner) {
+        if (directorWhisperBanner != null) {
+            delay(4_500L)
+            directorWhisperBanner = null
         }
     }
 
@@ -1562,8 +2087,9 @@ fun CameraCueScreen(
                 )
             }
 
-            // 幽灵叠影接镜叠加层（尾帧 Sobel 线稿 / 半透重影）
-            if (matchCutState.enabled && matchCutOverlayBitmap != null) {
+            // 幽灵叠影接镜叠加层（尾帧 Sobel 线稿 / 半透重影）；纯净模式下收起
+            val matchCutOverlayAllowed = ViewfinderCleanModeLogic.overlayVisible(cleanViewfinder, true)
+            if (matchCutState.enabled && matchCutOverlayBitmap != null && matchCutOverlayAllowed) {
                 GhostMatchCutOverlay(
                     bitmap = matchCutOverlayBitmap,
                     modifier = Modifier.fillMaxSize()
@@ -1578,1009 +2104,1075 @@ fun CameraCueScreen(
                 )
             }
 
-            // 社媒 9:16 竖屏 UI 遮挡安全区虚线框
-            if (socialSafeZone != SocialSafeZone.OFF) {
+            // 社媒 9:16 竖屏 UI 遮挡安全区虚线框；纯净模式下收起
+            if (ViewfinderCleanModeLogic.overlayVisible(cleanViewfinder, socialSafeZone != SocialSafeZone.OFF)) {
                 SocialSafeZoneOverlay(
                     zone = socialSafeZone,
                     modifier = Modifier.fillMaxSize()
                 )
             }
 
-            // 三分法九宫格 + 动态水平仪 + 对焦环 + 电影画幅安全框
-            val levelEmeraldColor = CueColors.AccentEmerald
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                if (proSettings.enabled && proSettings.frameGuide != CinemaFrameGuide.OFF) {
-                    val targetAr = proSettings.frameGuide.aspectRatio
-                    val viewAr = size.width / size.height.coerceAtLeast(1f)
-                    val maskColor = Color.Black.copy(alpha = 0.42f)
-                    if (targetAr > viewAr) {
-                        val guideH = (size.width / targetAr).coerceAtMost(size.height)
-                        val barH = (size.height - guideH) / 2f
-                        drawRect(maskColor, Offset.Zero, androidx.compose.ui.geometry.Size(size.width, barH))
-                        drawRect(maskColor, Offset(0f, size.height - barH), androidx.compose.ui.geometry.Size(size.width, barH))
-                        drawRect(
-                            Color.White.copy(alpha = 0.55f),
-                            Offset(0f, barH),
-                            androidx.compose.ui.geometry.Size(size.width, guideH),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f)
-                        )
-                    } else if (targetAr > 0f) {
-                        val guideW = (size.height * targetAr).coerceAtMost(size.width)
-                        val barW = (size.width - guideW) / 2f
-                        drawRect(maskColor, Offset.Zero, androidx.compose.ui.geometry.Size(barW, size.height))
-                        drawRect(maskColor, Offset(size.width - barW, 0f), androidx.compose.ui.geometry.Size(barW, size.height))
-                        drawRect(
-                            Color.White.copy(alpha = 0.55f),
-                            Offset(barW, 0f),
-                            androidx.compose.ui.geometry.Size(guideW, size.height),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2f)
-                        )
+            // 参考大片 / 手绘草图线稿叠加层与实时贴合度 HUD
+            val activeRefBp = referenceBlueprint
+            val activeRefBmp = referenceOverlayBitmap
+            val refAlignment = remember(activeRefBp, liveMetrics) {
+                activeRefBp?.let { com.cuelens.app.refcoach.ReferenceShotAnalyzer.evaluateLiveAlignment(it, liveMetrics) }
+            }
+            val referenceOverlayAllowed = ViewfinderCleanModeLogic.overlayVisible(cleanViewfinder, true)
+            if (activeRefBp != null && activeRefBmp != null && refAlignment != null && referenceOverlayAllowed) {
+                com.cuelens.app.ui.components.ReferenceCoachViewfinderOverlay(
+                    blueprint = activeRefBp,
+                    overlayBitmap = activeRefBmp,
+                    alignment = refAlignment,
+                    opacity = referenceOverlayOpacity,
+                    onOpacityChange = { referenceOverlayOpacity = it },
+                    onClose = {
+                        referenceBlueprint = null
+                        referenceOverlayBitmap?.recycle()
+                        referenceOverlayBitmap = null
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    showControls = isTablet
+                )
+            }
+
+            // 三分法九宫格 + 动态水平仪 + 对焦环 + 构图箭头/取景教练引导；纯净模式下只保留对焦环，收起网格与构图箭头
+            CameraGridAndGuidesCanvas(
+                proSettings = proSettings,
+                showGridAndLevel = ViewfinderCleanModeLogic.gridVisible(cleanViewfinder, showGridAndLevel),
+                horizonAngleDeg = horizonAngleDeg,
+                showFramingCoach = ViewfinderCleanModeLogic.framingCoachVisible(cleanViewfinder, showFramingCoach),
+                framingCoachState = framingCoachState,
+                focusRingPoint = focusRingPoint
+            )
+
+            var coachOverlayHeightPx by remember { mutableIntStateOf(0) }
+            LaunchedEffect(falseColorEnabled) {
+                if (!falseColorEnabled) {
+                    falseColorBitmap = null
+                    return@LaunchedEffect
+                }
+                while (falseColorEnabled) {
+                    val raw = runCatching { previewView.bitmap }.getOrNull()
+                    if (raw != null && !raw.isRecycled) {
+                        val mapped = withContext(Dispatchers.Default) {
+                            val sw = 72
+                            val sh = (raw.height * sw / raw.width.coerceAtLeast(1)).coerceIn(48, 128)
+                            val small = Bitmap.createScaledBitmap(raw, sw, sh, false)
+                            val px = IntArray(sw * sh)
+                            small.getPixels(px, 0, sw, 0, 0, sw, sh)
+                            for (i in px.indices) {
+                                val c = px[i]
+                                val luma = (((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+                                px[i] = com.cuelens.app.camera.ExposureMonitorEngine.classifyLuma(luma).argb
+                            }
+                            small.setPixels(px, 0, sw, 0, 0, sw, sh)
+                            small
+                        }
+                        falseColorBitmap = mapped
                     }
+                    delay(420L)
                 }
-                if (showGridAndLevel) {
-                    val gridColor = Color.White.copy(alpha = 0.25f)
-                    val w3 = size.width / 3f
-                    val h3 = size.height / 3f
-                    drawLine(gridColor, Offset(w3, 0f), Offset(w3, size.height), strokeWidth = 1.2f)
-                    drawLine(gridColor, Offset(w3 * 2f, 0f), Offset(w3 * 2f, size.height), strokeWidth = 1.2f)
-                    drawLine(gridColor, Offset(0f, h3), Offset(size.width, h3), strokeWidth = 1.2f)
-                    drawLine(gridColor, Offset(0f, h3 * 2f), Offset(size.width, h3 * 2f), strokeWidth = 1.2f)
-
-                    val center = Offset(size.width / 2f, size.height / 2f)
-                    val isLevel = abs(horizonAngleDeg) <= 2.5f
-                    val levelColor = if (isLevel) levelEmeraldColor else Color.White
-                    drawLine(Color.White.copy(alpha = 0.40f), Offset(center.x - 54f, center.y), Offset(center.x - 24f, center.y), strokeWidth = 2f)
-                    drawLine(Color.White.copy(alpha = 0.40f), Offset(center.x + 24f, center.y), Offset(center.x + 54f, center.y), strokeWidth = 2f)
-                    rotate(degrees = -horizonAngleDeg.coerceIn(-35f, 35f), pivot = center) {
-                        drawLine(levelColor, Offset(center.x - 40f, center.y), Offset(center.x + 40f, center.y), strokeWidth = 3f)
-                    }
+            }
+            // 定格 / 延时真实抓帧与 MP4 合成协程
+            LaunchedEffect(timelapseCaptureNonce) {
+                if (timelapseCaptureNonce == 0) return@LaunchedEffect
+                val bmp = runCatching { previewView.bitmap }.getOrNull()
+                if (bmp == null) {
+                    timelapseState = timelapseState.copy(statusMessage = "未取到预览画面，请稍后重试")
+                    return@LaunchedEffect
                 }
-
-                // AI 取景教练 2.0：主体角框 / 三分线目标圈与移动箭头 / 贴边括角 / 倾斜旋转箭头
-                if (showFramingCoach) {
-                    framingCoachState?.let { coachState -> drawFramingCoachGuides(coachState) }
+                val saved = TimelapseEncoder.saveFrameJpeg(timelapseDir, timelapseFrames.size + 1, bmp)
+                if (saved != null) {
+                    timelapseFrames.add(saved)
+                    timelapseState = timelapseState.copy(
+                        capturedFrames = timelapseFrames.size,
+                        statusMessage = ""
+                    )
+                } else {
+                    timelapseState = timelapseState.copy(statusMessage = "保存帧失败，请检查存储空间")
                 }
-
-                focusRingPoint?.let { pt ->
-                    drawCircle(
-                        color = Color.White,
-                        radius = 48f,
-                        center = pt,
-                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3f)
+            }
+            LaunchedEffect(timelapseAutoRunning, timelapseState.mode, showTimelapseBar) {
+                if (!timelapseAutoRunning || !showTimelapseBar || timelapseState.mode == CaptureTimelapseMode.STOP_MOTION) {
+                    return@LaunchedEffect
+                }
+                val interval = timelapseState.mode.defaultIntervalMs.coerceAtLeast(1_000L)
+                while (timelapseAutoRunning && showTimelapseBar) {
+                    timelapseCaptureNonce += 1
+                    delay(interval)
+                }
+            }
+            LaunchedEffect(timelapseEncodeNonce) {
+                if (timelapseEncodeNonce == 0 || timelapseFrames.size < 2) return@LaunchedEffect
+                timelapseAutoRunning = false
+                timelapseState = timelapseState.copy(isEncoding = true, statusMessage = "")
+                val clipsDir = File(context.filesDir, "clips").apply { mkdirs() }
+                val outFile = File(clipsDir, "timelapse_${System.currentTimeMillis()}.mp4")
+                // 定格 / 延时合成同样在开始编码前取票据，保证项目归属取自用户点击「合成」时的项目。
+                val timelapseTicket = onBeginCapture()
+                val encoded = TimelapseEncoder.encodeFramesToMp4(
+                    frameFiles = timelapseFrames.toList(),
+                    outFile = outFile,
+                    fps = timelapseState.mode.targetFps
+                )
+                if (encoded != null) {
+                    val (mp4, durMs) = encoded
+                    // 定格 / 延时合成无音轨：按刻意静音处理，不把「无音轨」当作收音问题提示；清空上一段实拍摘要避免串用。
+                    lastTakeSummary = null
+                    takeAudioExpected = false
+                    onClipSaved(timelapseTicket, mp4.absolutePath, durMs, "${timelapseState.mode.label}合成（${timelapseFrames.size}帧）", "[]", null, null, false)
+                    TimelapseEncoder.clearFrames(timelapseDir)
+                    timelapseFrames.clear()
+                    timelapseState = timelapseState.copy(
+                        capturedFrames = 0,
+                        isEncoding = false,
+                        statusMessage = "已合成 MP4 并加入项目"
+                    )
+                } else {
+                    timelapseState = timelapseState.copy(
+                        isEncoding = false,
+                        statusMessage = "合成失败，请重试或减少帧数"
                     )
                 }
             }
 
-            // 顶部悬浮纯白高对比胶囊 HUD
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 10.dp, vertical = 10.dp)
-                    .align(Alignment.TopCenter),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // 贴镜位置：放在最靠近前置镜头的顶部边缘，减少口播眼神偏移
-                AnimatedVisibility(visible = showTeleprompter && teleprompterState.placement == TeleprompterPlacement.EYE_LINE_TOP) {
-                    EyeLineTeleprompterCard(
-                        state = teleprompterState,
-                        onToggleAdaptive = {
-                            teleprompterController.setAdaptiveEnabled(!teleprompterState.adaptiveEnabled)
-                            teleprompterState = teleprompterController.state
-                        },
-                        onTogglePlacement = {
-                            val next = if (teleprompterState.placement == TeleprompterPlacement.EYE_LINE_TOP) {
-                                TeleprompterPlacement.FLOATING_COMPACT
-                            } else {
-                                TeleprompterPlacement.EYE_LINE_TOP
-                            }
-                            teleprompterController.setPlacement(next)
-                            teleprompterState = teleprompterController.state
-                        },
-                        onStepBack = {
-                            teleprompterController.stepBackLine()
-                            teleprompterState = teleprompterController.state
-                        },
-                        onReset = {
-                            teleprompterController.reset()
-                            teleprompterState = teleprompterController.state
-                        },
-                        onCycleSpeed = {
-                            val nextCps = when {
-                                teleprompterState.charsPerSecond < 3.5f -> 4.2f
-                                teleprompterState.charsPerSecond < 5.0f -> 5.8f
-                                else -> 3.0f
-                            }
-                            teleprompterController.setSpeed(nextCps)
-                            teleprompterState = teleprompterController.state
+            if (showReferenceCoachDialog) {
+                com.cuelens.app.ui.components.ReferenceCoachDialog(
+                    currentBlueprint = referenceBlueprint,
+                    onApplyBlueprint = { bp, bmp ->
+                        val old = referenceOverlayBitmap
+                        referenceBlueprint = bp
+                        referenceOverlayBitmap = bmp
+                        if (old !== bmp) old?.recycle()
+                    },
+                    onApplyLut = { lut -> onApplyColorLut(lut) },
+                    onClearBlueprint = {
+                        referenceBlueprint = null
+                        referenceOverlayBitmap?.recycle()
+                        referenceOverlayBitmap = null
+                    },
+                    onDismiss = { showReferenceCoachDialog = false }
+                )
+            }
+            if (showClapperboard) {
+                val activeSlot = slots.firstOrNull { it.id == lockedSlotId }
+                    ?: slots.firstOrNull { it.id == gapRadar.nextSuggestedSlotId }
+                    ?: slots.firstOrNull()
+                val sceneIdx = if (activeSlot != null) (activeSlot.orderIndex + 1) else 1
+                DigitalClapperboardDialog(
+                    projectTitle = project?.title.orEmpty(),
+                    sceneTitle = activeSlot?.title.orEmpty(),
+                    sceneIndex = sceneIdx,
+                    initialTake = clapperTakeNumber,
+                    onClapMarked = { noteTag, nextTake ->
+                        clapperTakeNumber = nextTake
+                        pendingVoiceNote = if (pendingVoiceNote.isBlank()) {
+                            noteTag
+                        } else {
+                            "${pendingVoiceNote.replace(Regex("\\[场记板·[^\\]]+\\]"), "").trim()} $noteTag"
                         }
-                    )
-                }
+                        voiceStatusHint = "已打板标记 $noteTag"
+                    },
+                    onDismiss = { showClapperboard = false }
+                )
+            }
+            val proConsole: @Composable () -> Unit = {
+            ProCinemaBottomConsole(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+                proSettings = proSettings,
+                activeTab = activeProControlTab,
+                minZoomRatio = minZoomRatio,
+                maxZoomRatio = maxZoomRatio,
+                useFrontCamera = useFrontCamera,
+                onSelectFocalZoom = { label, ratio ->
+                    val clamped = ratio.coerceIn(minZoomRatio, maxZoomRatio)
+                    currentZoomRatio = clamped
+                    boundCamera?.cameraControl?.setZoomRatio(clamped)
+                    proSettings = proSettings.copy(focalMmLabel = label)
+                },
+                onSelectTab = { tab ->
+                    activeProControlTab = if (activeProControlTab == tab) null else tab
+                },
+                onUpdateSettings = { updated ->
+                    proSettings = updated
+                },
+                onRunAiCameraAdvice = requestAiAdvice
+            )
+            }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    StudioPill(
-                        onClick = onGoProjects,
-                        containerColor = CueColors.HudSurface,
-                        borderColor = CueColors.BorderHairline,
-                        horizontalPadding = 10.dp,
-                        verticalPadding = 10.dp
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "返回",
-                            tint = CueColors.InkPrimary,
-                            modifier = Modifier.size(18.dp)
+            val detailedControls: @Composable () -> Unit = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // R14 质量助手（平板）：放在工具列最上方，不遮挡录制键 / 计时 / 镜头中心；手机在顶部栏下方单独显示。
+                    if (isTablet) {
+                        qualityAssistantState.tip?.let { tip ->
+                            CaptureQualityTipPill(
+                                tip = tip,
+                                onMuteForTake = {
+                                    qualityAssistantState = qualityAssistant.muteForTake(SystemClock.elapsedRealtime())
+                                },
+                                onHide = {
+                                    qualityAssistantState = qualityAssistant.hideCurrentTip(SystemClock.elapsedRealtime())
+                                },
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            )
+                        }
+                    }
+                    if (!isTablet) {
+                        CameraPhoneAdvancedSwitches(
+                            liveDirector = vlmConfig.aiLiveDirectorEnabled,
+                            earphoneHints = vlmConfig.earphoneHintsEnabled,
+                            matchCut = matchCutState.enabled,
+                            onToggleLiveDirector = { onToggleLiveDirector(!vlmConfig.aiLiveDirectorEnabled) },
+                            onToggleEarphoneHints = { onToggleEarphoneHints(!vlmConfig.earphoneHintsEnabled) },
+                            onToggleMatchCut = { matchCutState = matchCutState.copy(enabled = !matchCutState.enabled) }
+                        )
+                    }
+                    // 贴镜位置：放在最靠近前置镜头的顶部边缘，减少口播眼神偏移
+                    AnimatedVisibility(visible = showTeleprompter && (!isTablet || teleprompterState.placement == TeleprompterPlacement.EYE_LINE_TOP)) {
+                        EyeLineTeleprompterCard(
+                            state = teleprompterState,
+                            onToggleAdaptive = {
+                                teleprompterController.setAdaptiveEnabled(!teleprompterState.adaptiveEnabled)
+                                teleprompterState = teleprompterController.state
+                            },
+                            onTogglePlacement = {
+                                val next = if (teleprompterState.placement == TeleprompterPlacement.EYE_LINE_TOP) {
+                                    TeleprompterPlacement.FLOATING_COMPACT
+                                } else {
+                                    TeleprompterPlacement.EYE_LINE_TOP
+                                }
+                                teleprompterController.setPlacement(next)
+                                teleprompterState = teleprompterController.state
+                            },
+                            onStepBack = {
+                                teleprompterController.stepBackLine()
+                                teleprompterState = teleprompterController.state
+                            },
+                            onReset = {
+                                teleprompterController.reset()
+                                teleprompterState = teleprompterController.state
+                            },
+                            onCycleSpeed = {
+                                val nextCps = when {
+                                    teleprompterState.charsPerSecond < 3.5f -> 4.2f
+                                    teleprompterState.charsPerSecond < 5.0f -> 5.8f
+                                    else -> 3.0f
+                                }
+                                teleprompterController.setSpeed(nextCps)
+                                teleprompterState = teleprompterController.state
+                            }
                         )
                     }
 
-                    StudioCard(
-                        modifier = Modifier.weight(1f),
-                        cornerRadius = 18.dp,
-                        containerColor = CueColors.HudSurface,
-                        borderColor = when {
-                            lockedSlot != null -> CueColors.AccentBlue
-                            liveDirectorHint?.isError == true -> CueColors.AccentCoral
-                            liveDirectorHint != null -> CueColors.AccentBlue.copy(alpha = 0.65f)
-                            else -> CueColors.BorderHairline
-                        },
-                        borderWidth = if (lockedSlot != null || liveDirectorHint != null) 1.5.dp else 1.dp,
-                        contentPadding = 10.dp,
-                        onClick = { slotsExpanded = !slotsExpanded }
-                    ) {
+                    if (isTablet) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            val badgeText = when {
-                                lockedSlot != null -> "锁定：${lockedSlot.title}"
-                                liveDirectorHint != null && !liveDirectorHint.isError ->
-                                    "${gapRadar.completionPercent}% · AI 导演：${liveDirectorHint.matchedSlotTitle ?: gapRadar.nextSuggestedSlotTitle}"
-                                else -> "${gapRadar.completionPercent}% · ${gapRadar.nextSuggestedSlotTitle}"
+                            StudioPill(
+                                onClick = onGoProjects,
+                                enabled = !isRecording,
+                                containerColor = CueColors.HudSurface,
+                                borderColor = CueColors.BorderHairline,
+                                horizontalPadding = 10.dp,
+                                verticalPadding = 10.dp
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                    contentDescription = "返回",
+                                    tint = CueColors.InkPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
-                            Text(
-                                text = badgeText,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (lockedSlot != null) CueColors.AccentBlue else CueColors.InkPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+
+                            CameraGapRadarCard(
+                                lockedSlot = lockedSlot,
+                                liveDirectorHint = liveDirectorHint,
+                                gapRadar = gapRadar,
+                                slotsExpanded = slotsExpanded,
+                                isAnalyzingLiveScene = isAnalyzingLiveScene,
+                                feedbackMessage = feedbackMessage,
+                                onToggleSlotsExpanded = { slotsExpanded = !slotsExpanded },
+                                onTriggerLiveAiCheck = { triggerLiveAiCheck(true) },
+                                onCalibrateGapHint = onCalibrateGapHint,
+                                onDismissFeedback = onDismissFeedback,
                                 modifier = Modifier.weight(1f)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            StudioPill(
-                                onClick = { triggerLiveAiCheck(true) },
-                                containerColor = CueColors.AccentBlueSoft,
-                                horizontalPadding = 8.dp,
-                                verticalPadding = 3.dp
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (isAnalyzingLiveScene) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(11.dp),
-                                            strokeWidth = 1.6.dp,
-                                            color = CueColors.AccentBlue
-                                        )
-                                    } else {
-                                        Icon(
-                                            Icons.Outlined.Refresh,
-                                            contentDescription = "AI 看一眼",
-                                            tint = CueColors.AccentBlue,
-                                            modifier = Modifier.size(12.dp)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Text(
-                                        text = if (isAnalyzingLiveScene) "看图中" else "AI 看一眼",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = CueColors.AccentBlue
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = if (slotsExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                                contentDescription = null,
-                                tint = CueColors.InkSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        if (liveDirectorHint != null) {
-                            Text(
-                                text = liveDirectorHint.sceneSeen,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (liveDirectorHint.isError) CueColors.AccentCoral else CueColors.AccentBlue,
-                                maxLines = if (slotsExpanded) 2 else 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "${liveDirectorHint.liveTip} · ${liveDirectorHint.nextAction}",
-                                fontSize = 11.sp,
-                                color = CueColors.InkSecondary,
-                                maxLines = if (slotsExpanded) 3 else 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        } else {
-                            Text(
-                                text = gapRadar.radarMessage,
-                                fontSize = 11.sp,
-                                color = CueColors.InkSecondary,
-                                maxLines = if (slotsExpanded) 3 else 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        gapRadar.qualityAlert?.let { alert ->
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Outlined.WarningAmber,
-                                    contentDescription = null,
-                                    tint = CueColors.AccentCoral,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = alert,
-                                    fontSize = 10.sp,
-                                    color = CueColors.AccentCoral,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        if (slotsExpanded) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("下一条缺口建议", fontSize = CueTypography.noteSize, lineHeight = CueTypography.noteLine, color = CueColors.InkSecondary, modifier = Modifier.weight(1f))
-                                TextButton(
-                                    onClick = { onCalibrateGapHint(gapRadar.nextSuggestedType, true) },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                                ) { Text("有用", fontSize = CueTypography.noteSize, lineHeight = CueTypography.noteLine, fontWeight = CueTypography.emphasisWeight, color = CueColors.AccentEmeraldInk) }
-                                TextButton(
-                                    onClick = { onCalibrateGapHint(gapRadar.nextSuggestedType, false) },
-                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp)
-                                ) { Text("没用", fontSize = CueTypography.noteSize, lineHeight = CueTypography.noteLine, fontWeight = CueTypography.emphasisWeight, color = CueColors.AccentCoralInk) }
-                            }
-                        }
-                        feedbackMessage?.let { message ->
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = CueColors.AccentEmerald, modifier = Modifier.size(12.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(message, fontSize = CueTypography.noteSize, lineHeight = CueTypography.noteLine, color = CueColors.InkPrimary, modifier = Modifier.weight(1f), maxLines = 2)
-                                TextButton(onClick = onDismissFeedback, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
-                                    Text("知道了", fontSize = CueTypography.noteSize, lineHeight = CueTypography.noteLine, color = CueColors.InkSecondary)
-                                }
-                            }
-                        }
-                    }
 
-                    // 3×2 对称开关组：AI 看图 / 耳机提示 / 提词器；网格与水平仪 / 取景教练 / 幽灵叠影 + 简洁/展开切换
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.End) {
-                        StudioPill(
-                            onClick = {
-                                val next = !hudCompactMode
-                                hudCompactMode = next
-                                cameraPrefs.edit().putBoolean("camera_hud_compact_mode", next).apply()
-                            },
-                            containerColor = if (hudCompactMode) CueColors.InkPrimary else CueColors.HudSurface,
-                            borderColor = CueColors.BorderHairline,
-                            horizontalPadding = 9.dp,
-                            verticalPadding = 3.dp
-                        ) {
-                            Text(
-                                text = if (hudCompactMode) "展开工具" else "简洁视野",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (hudCompactMode) CueColors.OnInkPrimary else CueColors.InkPrimary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            StudioPill(
-                                onClick = { onToggleLiveDirector(!vlmConfig.aiLiveDirectorEnabled) },
-                                containerColor = if (vlmConfig.aiLiveDirectorEnabled && vlmConfig.hasValidKey) {
-                                    CueColors.AccentBlue
-                                } else {
-                                    CueColors.HudSurface
+                            // 3×2 对称开关组：AI 看图 / 耳机提示 / 提词器；网格与水平仪 / 取景教练 / 幽灵叠影 + 简洁/展开切换
+                            CameraQuickToolGrid(
+                                hudCompactMode = hudCompactMode,
+                                liveDirectorActive = vlmConfig.aiLiveDirectorEnabled && vlmConfig.hasValidKey,
+                                earphoneHintsEnabled = vlmConfig.earphoneHintsEnabled,
+                                showTeleprompter = showTeleprompter,
+                                showGridAndLevel = showGridAndLevel,
+                                showFramingCoach = showFramingCoach,
+                                matchCutEnabled = matchCutState.enabled,
+                                onToggleCompactMode = {
+                                    val next = !hudCompactMode
+                                    hudCompactMode = next
+                                    cameraPrefs.edit().putBoolean("camera_hud_compact_mode", next).apply()
                                 },
-                                borderColor = CueColors.BorderHairline,
-                                horizontalPadding = 9.dp,
-                                verticalPadding = 9.dp
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AutoAwesome,
-                                    contentDescription = "AI 实时看图",
-                                    tint = if (vlmConfig.aiLiveDirectorEnabled && vlmConfig.hasValidKey) Color.White else CueColors.InkPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            StudioPill(
-                                onClick = { onToggleEarphoneHints(!vlmConfig.earphoneHintsEnabled) },
-                                containerColor = if (vlmConfig.earphoneHintsEnabled) CueColors.AccentBlue else CueColors.HudSurface,
-                                borderColor = CueColors.BorderHairline,
-                                horizontalPadding = 9.dp,
-                                verticalPadding = 9.dp
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Headphones,
-                                    contentDescription = "耳机提示",
-                                    tint = if (vlmConfig.earphoneHintsEnabled) Color.White else CueColors.InkPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            StudioPill(
-                                onClick = { showTeleprompter = !showTeleprompter },
-                                containerColor = if (showTeleprompter) CueColors.AccentBlue else CueColors.HudSurface,
-                                borderColor = CueColors.BorderHairline,
-                                horizontalPadding = 9.dp,
-                                verticalPadding = 9.dp
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Subtitles,
-                                    contentDescription = if (showTeleprompter) "收起提词器" else "开启提词器",
-                                    tint = if (showTeleprompter) Color.White else CueColors.InkPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            StudioPill(
-                                onClick = { showGridAndLevel = !showGridAndLevel },
-                                containerColor = if (showGridAndLevel) CueColors.InkPrimary else CueColors.HudSurface,
-                                borderColor = CueColors.BorderHairline,
-                                horizontalPadding = 9.dp,
-                                verticalPadding = 9.dp
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.GridOn,
-                                    contentDescription = "网格与水平仪",
-                                    tint = if (showGridAndLevel) CueColors.OnInkPrimary else CueColors.InkPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            StudioPill(
-                                onClick = { toggleFramingCoach() },
-                                containerColor = if (showFramingCoach) CueColors.InkPrimary else CueColors.HudSurface,
-                                borderColor = CueColors.BorderHairline,
-                                horizontalPadding = 9.dp,
-                                verticalPadding = 9.dp
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.CenterFocusStrong,
-                                    contentDescription = if (showFramingCoach) "关闭取景教练" else "开启取景教练",
-                                    tint = if (showFramingCoach) CueColors.OnInkPrimary else CueColors.InkPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            StudioPill(
-                                onClick = {
+                                onToggleLiveDirector = { onToggleLiveDirector(!vlmConfig.aiLiveDirectorEnabled) },
+                                onToggleEarphoneHints = { onToggleEarphoneHints(!vlmConfig.earphoneHintsEnabled) },
+                                onToggleTeleprompter = { showTeleprompter = !showTeleprompter },
+                                onToggleGridAndLevel = { showGridAndLevel = !showGridAndLevel },
+                                onToggleFramingCoach = { toggleFramingCoach() },
+                                onToggleMatchCut = {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     matchCutState = matchCutState.copy(enabled = !matchCutState.enabled)
                                 },
-                                containerColor = if (matchCutState.enabled) Color(0xFF0EA5E9) else CueColors.HudSurface,
-                                borderColor = CueColors.BorderHairline,
-                                horizontalPadding = 9.dp,
-                                verticalPadding = 9.dp
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Layers,
-                                    contentDescription = if (matchCutState.enabled) "关闭接镜叠影" else "开启接镜叠影",
-                                    tint = if (matchCutState.enabled) Color.White else CueColors.InkPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
+                                cleanViewfinder = cleanViewfinder,
+                                onToggleCleanViewfinder = { setCleanViewfinder(!cleanViewfinder) }
+                            )
                         }
-                    }
-                }
 
-                AnimatedVisibility(visible = slotsExpanded) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        item {
-                            StudioPill(
-                                onClick = onOpenStoryboard,
-                                containerColor = CueColors.AccentBlueSoft,
-                                borderColor = CueColors.AccentBlue,
-                                horizontalPadding = 10.dp,
-                                verticalPadding = 6.dp
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = CueLineIcons.Storyboard,
-                                        contentDescription = null,
-                                        tint = CueColors.AccentBlue,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("分镜预演", fontSize = 11.sp, color = CueColors.AccentBlue, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                        items(slots, key = { it.id }) { slot ->
-                            val isLocked = slot.id == lockedSlotId
-                            val aiMatched = liveDirectorHint?.matchedSlotTitle == slot.title
-                            val bg = when {
-                                isLocked -> CueColors.InkPrimary
-                                aiMatched -> CueColors.AccentBlueSoft
-                                slot.isCompleted -> CueColors.AccentEmeraldSoft
-                                else -> CueColors.HudSurface
-                            }
-                            val fg = when {
-                                isLocked -> CueColors.OnInkPrimary
-                                aiMatched -> CueColors.AccentBlue
-                                slot.isCompleted -> CueColors.AccentEmerald
-                                else -> CueColors.InkPrimary
-                            }
-                            StudioPill(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    onLockSlot(slot.id)
-                                },
-                                containerColor = bg,
-                                borderColor = CueColors.BorderHairline,
-                                horizontalPadding = 10.dp,
-                                verticalPadding = 6.dp
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (slot.isCompleted && !isLocked) {
-                                        Icon(
-                                            Icons.Outlined.CheckCircle,
-                                            contentDescription = null,
-                                            tint = CueColors.AccentEmerald,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                    }
-                                    Text(
-                                        text = "${slot.title}(${ShotType.fromNameSafe(slot.shotType).label.substringBefore("/")})",
-                                        fontSize = 11.sp,
-                                        color = fg,
-                                        fontWeight = if (isLocked) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
                     }
-                }
 
-                // 端侧遥测微胶囊 + REC 计时
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StudioCard(
-                        cornerRadius = 14.dp,
-                        containerColor = CueColors.HudSurface,
-                        contentPadding = 8.dp,
-                        onClick = { telemetryExpanded = !telemetryExpanded }
-                    ) {
-                        Text(
-                            text = buildString {
-                                append("${liveMetrics.inferredShotType.label} · 清晰${liveMetrics.sharpnessScore} · 稳${liveMetrics.stabilityScore}")
-                                // 仅在自研 ONNX 模型实际给出结果时展示美观分与景别置信度；回退路径不显示，避免冒充模型输出
-                                liveMetrics.aestheticScore?.let { append(" · 美观$it") }
-                                liveMetrics.shotConfidence?.let { append(" · 置信${(it * 100f).toInt()}%") }
-                                append(" · ${liveMetrics.inferenceTimeMs}ms")
+                    AnimatedVisibility(visible = slotsExpanded) {
+                        CameraSlotsChipRow(
+                            slots = slots,
+                            lockedSlotId = lockedSlotId,
+                            liveDirectorMatchedTitle = liveDirectorHint?.matchedSlotTitle,
+                            slotStates = gapRadar.slotStates,
+                            nextSuggestedSlotId = gapRadar.nextSuggestedSlotId,
+                            nextShotIsOptionalRetake = gapRadar.nextShotIsOptionalRetake,
+                            onOpenStoryboard = onOpenStoryboard,
+                            onLockSlot = { slotId ->
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLockSlot(slotId)
+                            }
+                        )
+                    }
+
+                    // 端侧遥测微胶囊 + REC 计时
+                    CameraTelemetryAndRecRow(
+                        liveMetrics = liveMetrics,
+                        cameraHudNote = cameraHudNote,
+                        telemetryExpanded = telemetryExpanded,
+                        onToggleTelemetry = { telemetryExpanded = !telemetryExpanded },
+                        isRecordingActive = activeRecording != null,
+                        bookmarksCount = activeBookmarks.size,
+                        recordingElapsedSec = recordingElapsedSec,
+                        onMarkBookmark = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            val tMs = (System.currentTimeMillis() - recordingStartMs).coerceAtLeast(200L)
+                            activeBookmarks.add(tMs)
+                        }
+                    )
+
+                    // 语音口令状态行：简洁视野下折叠收起，减少小屏取景遮挡
+                    AnimatedVisibility(visible = !isTablet || !hudCompactMode) {
+                        VoiceCommandStatusRow(
+                            enabled = voiceCommandEnabled,
+                            mode = voiceCommandMicMode,
+                            captureError = voiceCaptureError,
+                            onToggle = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                // 重新开启时重置“录像共享麦克风不可用”标记，允许再次尝试（例如换用其他录音设备后）
+                                if (!voiceCommandEnabled) {
+                                    sharedCaptureSupported = true
+                                    voiceCaptureError = null
+                                }
+                                onToggleVoiceCommand(!voiceCommandEnabled)
                             },
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = CueColors.InkPrimary
+                            onOpenSettings = { showVoiceCommandDialog = true }
                         )
-                        if (telemetryExpanded) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            LinearProgressIndicator(
-                                progress = { liveMetrics.overallScore / 100f },
-                                modifier = Modifier.width(180.dp).height(3.dp),
-                                color = CueColors.AccentBlue,
-                                trackColor = CueColors.SurfaceMuted
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = cameraHudNote ?: liveMetrics.engineTag,
-                                fontSize = 10.sp,
-                                color = CueColors.InkSecondary
-                            )
+                    }
+
+                    // 口令识别轻量反馈横幅：展示动作、口令、匹配方式、规则置信度与识别来源，自动消失
+                    AnimatedVisibility(visible = voiceCommandFeedback != null) {
+                        voiceCommandFeedback?.let { feedback ->
+                            VoiceCommandFeedbackBanner(feedback = feedback)
                         }
                     }
 
-                    if (activeRecording != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            StudioPill(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    val tMs = (System.currentTimeMillis() - recordingStartMs).coerceAtLeast(200L)
-                                    activeBookmarks.add(tMs)
-                                },
-                                containerColor = CueColors.AccentAmberSoft,
-                                borderColor = CueColors.AccentAmber,
-                                horizontalPadding = 9.dp,
-                                verticalPadding = 5.dp
+                    // 幽灵叠影接镜控制条（开启时显示模式切换与对齐分）
+                    AnimatedVisibility(visible = matchCutState.enabled) {
+                        GhostMatchCutControlBar(
+                            state = matchCutState,
+                            onSelectMode = { mode -> matchCutState = matchCutState.copy(mode = mode) },
+                            onRefreshLastClip = { matchCutRefreshNonce += 1 },
+                            onClose = { matchCutState = matchCutState.copy(enabled = false) }
+                        )
+                    }
+
+                    // 蓝牙耳机耳语导演 & 盲操状态条（开启耳机提示时展示真实路由与防外放拦截状态）
+                    AnimatedVisibility(visible = vlmConfig.earphoneHintsEnabled) {
+                        EarbudDirectorStatusBar(
+                            state = earbudState,
+                            isRecording = isRecording,
+                            onToggleBlindControl = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                earbudState = earbudState.copy(
+                                    blindControlEnabled = !earbudState.blindControlEnabled,
+                                    lastBlindActionLabel = ""
+                                )
+                            },
+                            onTestWhisper = {
+                                val decision = earbudController.tryWhisper(
+                                    message = if (gapRadar.nextShotIsOptionalRetake) {
+                                        "耳机耳语通道正常，可选补拍：${gapRadar.nextSuggestedSlotTitle}"
+                                    } else {
+                                        "耳机耳语通道正常，下一镜：${gapRadar.nextSuggestedSlotTitle}"
+                                    },
+                                    posture = earbudState.posture,
+                                    enabled = true,
+                                    earbudOnlyGuard = true,
+                                    voiceCueActive = isListeningVoice,
+                                    isRecording = isRecording,
+                                    forceBypassCooldown = true
+                                )
+                                earbudState = earbudState.copy(
+                                    lastWhisperText = if (decision.shouldSpeak) decision.text else earbudState.lastWhisperText,
+                                    lastBlockedReason = if (decision.shouldSpeak) "" else decision.reason
+                                )
+                            }
+                        )
+                    }
+
+                    // 现场悬浮提词器 2.0（仅在用户切换为「紧凑悬浮」位置时在此展示；默认「贴近镜头」置顶）
+                    AnimatedVisibility(visible = isTablet && showTeleprompter && teleprompterState.placement == TeleprompterPlacement.FLOATING_COMPACT) {
+                        EyeLineTeleprompterCard(
+                            state = teleprompterState,
+                            onToggleAdaptive = {
+                                teleprompterController.setAdaptiveEnabled(!teleprompterState.adaptiveEnabled)
+                                teleprompterState = teleprompterController.state
+                            },
+                            onTogglePlacement = {
+                                teleprompterController.setPlacement(TeleprompterPlacement.EYE_LINE_TOP)
+                                teleprompterState = teleprompterController.state
+                            },
+                            onStepBack = {
+                                teleprompterController.stepBackLine()
+                                teleprompterState = teleprompterController.state
+                            },
+                            onReset = {
+                                teleprompterController.reset()
+                                teleprompterState = teleprompterController.state
+                            },
+                            onCycleSpeed = {
+                                val nextCps = when {
+                                    teleprompterState.charsPerSecond < 3.5f -> 4.2f
+                                    teleprompterState.charsPerSecond < 5.0f -> 5.8f
+                                    else -> 3.0f
+                                }
+                                teleprompterController.setSpeed(nextCps)
+                                teleprompterState = teleprompterController.state
+                            }
+                        )
+                    }
+
+                    // 开拍前 1 秒防翻车体检 + 迷你实时直方图 / 伪色开关 + 定格/延时切换
+                    AnimatedVisibility(visible = !isTablet || !hudCompactMode) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Outlined.Star, contentDescription = "标高光", tint = CueColors.AccentAmber, modifier = Modifier.size(13.dp))
-                                    Spacer(modifier = Modifier.width(3.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
+                                    PreRollCheckStrip(report = preRollReport, modifier = Modifier.horizontalScroll(rememberScrollState()))
+                                    if (falseColorEnabled) {
+                                        FalseColorLegendBar()
+                                    } else {
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            StudioPill(
+                                                onClick = { showTimelapseBar = !showTimelapseBar },
+                                                containerColor = if (showTimelapseBar) CueColors.AccentBlue else Color(0xB80F172A),
+                                                horizontalPadding = 8.dp,
+                                                verticalPadding = 3.dp,
+                                                cornerRadius = 8.dp
+                                            ) {
+                                                Text(
+                                                    text = if (showTimelapseBar) "收起定格/延时" else "定格/延时拍",
+                                                    fontSize = 9.sp,
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                            StudioPill(
+                                                onClick = {
+                                                    val next = !showMovementCoach
+                                                    showMovementCoach = next
+                                                    cameraPrefs.edit().putBoolean("camera_movement_coach_enabled", next).apply()
+                                                },
+                                                containerColor = if (showMovementCoach) Color(0xFF059669) else Color(0xB80F172A),
+                                                horizontalPadding = 8.dp,
+                                                verticalPadding = 3.dp,
+                                                cornerRadius = 8.dp
+                                            ) {
+                                                Text(
+                                                    text = if (showMovementCoach) "运镜教练开" else "运镜教练",
+                                                    fontSize = 9.sp,
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                            StudioPill(
+                                                onClick = {
+                                                    val next = socialSafeZone.next()
+                                                    socialSafeZone = next
+                                                    cameraPrefs.edit().putString("camera_social_safe_zone", next.name).apply()
+                                                },
+                                                containerColor = if (socialSafeZone != SocialSafeZone.OFF) Color(0xFF2563EB) else Color(0xB80F172A),
+                                                horizontalPadding = 8.dp,
+                                                verticalPadding = 3.dp,
+                                                cornerRadius = 8.dp
+                                            ) {
+                                                Text(
+                                                    text = socialSafeZone.shortLabel,
+                                                    fontSize = 9.sp,
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                            StudioPill(
+                                                onClick = { showClapperboard = true },
+                                                containerColor = Color(0xB80F172A),
+                                                horizontalPadding = 8.dp,
+                                                verticalPadding = 3.dp,
+                                                cornerRadius = 8.dp
+                                            ) {
+                                                Text(
+                                                    text = "场记板",
+                                                    fontSize = 9.sp,
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                            StudioPill(
+                                                onClick = {
+                                                    val next = !showContextDirector
+                                                    showContextDirector = next
+                                                    cameraPrefs.edit().putBoolean("camera_context_director_enabled", next).apply()
+                                                },
+                                                containerColor = if (showContextDirector) Color(0xFF0284C7) else Color(0xB80F172A),
+                                                horizontalPadding = 8.dp,
+                                                verticalPadding = 3.dp,
+                                                cornerRadius = 8.dp
+                                            ) {
+                                                Text(
+                                                    text = if (showContextDirector) "情境开" else "情境",
+                                                    fontSize = 9.sp,
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                            StudioPill(
+                                                onClick = { showReferenceCoachDialog = true },
+                                                containerColor = if (referenceBlueprint != null) Color(0xFF7C3AED) else Color(0xB80F172A),
+                                                horizontalPadding = 8.dp,
+                                                verticalPadding = 3.dp,
+                                                cornerRadius = 8.dp
+                                            ) {
+                                                Text(
+                                                    text = if (referenceBlueprint != null) "参考开" else "参考",
+                                                    fontSize = 9.sp,
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                            StudioPill(
+                                                onClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    if (directorHosting) directorHosting = false else confirmDirectorHosting = true
+                                                },
+                                                containerColor = if (directorHosting) Color(0xFFDC2626) else Color(0xB80F172A),
+                                                horizontalPadding = 8.dp,
+                                                verticalPadding = 3.dp,
+                                                cornerRadius = 8.dp
+                                            ) {
+                                                Text(
+                                                    text = if (directorHosting) "监看中" else "监看",
+                                                    fontSize = 9.sp,
+                                                    color = Color.White,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                MiniLumaHistogramHud(
+                                    bins = liveMetrics.lumaHistogram,
+                                    falseColorEnabled = falseColorEnabled,
+                                    onToggleFalseColor = { falseColorEnabled = !falseColorEnabled }
+                                )
+                            }
+                            val lightHour = remember(recordingElapsedSec / 60) {
+                                java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                            }
+                            val lightRadar = remember(lightHour, liveMetrics.lumaHistogram) {
+                                LightRadarEngine.evaluate(lightHour, liveMetrics)
+                            }
+                            // 平板工具列同时可见：质量助手有建议时让位，避免与光影建议重复提示（一次只显示最重要一条）。
+                            if (!(isTablet && qualityAssistantState.tip != null)) {
+                                LightRadarStrip(report = lightRadar)
+                            }
+                            if (directorHosting && directorHostInfo.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xD97F1D1D))
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
                                     Text(
-                                        text = if (activeBookmarks.isEmpty()) "标高光" else "高光 ${activeBookmarks.size}",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = CueColors.AccentAmber
+                                        text = "无线导演监看广播中 · $directorHostInfo（在平板/队友手机「接力→导演监看」输入）",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
                                     )
                                 }
                             }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(CueColors.AccentCoral)
-                                    .padding(horizontal = 12.dp, vertical = 5.dp)
-                            ) {
-                                val mm = recordingElapsedSec / 60
-                                val ss = recordingElapsedSec % 60
-                                Text(
-                                    text = String.format(Locale.US, "REC %02d:%02d", mm, ss),
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color.White
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 语音口令状态行：简洁视野下折叠收起，减少小屏取景遮挡
-                AnimatedVisibility(visible = !hudCompactMode) {
-                    VoiceCommandStatusRow(
-                        enabled = voiceCommandEnabled,
-                        mode = voiceCommandMicMode,
-                        captureError = voiceCaptureError,
-                        onToggle = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            // 重新开启时重置“录像共享麦克风不可用”标记，允许再次尝试（例如换用其他录音设备后）
-                            if (!voiceCommandEnabled) {
-                                sharedCaptureSupported = true
-                                voiceCaptureError = null
-                            }
-                            onToggleVoiceCommand(!voiceCommandEnabled)
-                        },
-                        onOpenSettings = { showVoiceCommandDialog = true }
-                    )
-                }
-
-                // 口令识别轻量反馈横幅：展示动作、口令、匹配方式、规则置信度与识别来源，自动消失
-                AnimatedVisibility(visible = voiceCommandFeedback != null) {
-                    voiceCommandFeedback?.let { feedback ->
-                        VoiceCommandFeedbackBanner(feedback = feedback)
-                    }
-                }
-
-                // 幽灵叠影接镜控制条（开启时显示模式切换与对齐分）
-                AnimatedVisibility(visible = matchCutState.enabled) {
-                    GhostMatchCutControlBar(
-                        state = matchCutState,
-                        onSelectMode = { mode -> matchCutState = matchCutState.copy(mode = mode) },
-                        onRefreshLastClip = { matchCutRefreshNonce += 1 },
-                        onClose = { matchCutState = matchCutState.copy(enabled = false) }
-                    )
-                }
-
-                // 蓝牙耳机耳语导演 & 盲操状态条（开启耳机提示时展示真实路由与防外放拦截状态）
-                AnimatedVisibility(visible = vlmConfig.earphoneHintsEnabled) {
-                    EarbudDirectorStatusBar(
-                        state = earbudState,
-                        isRecording = isRecording,
-                        onToggleBlindControl = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            earbudState = earbudState.copy(
-                                blindControlEnabled = !earbudState.blindControlEnabled,
-                                lastBlindActionLabel = ""
-                            )
-                        },
-                        onTestWhisper = {
-                            val decision = earbudController.tryWhisper(
-                                message = "耳机耳语通道正常，下一镜：${gapRadar.nextSuggestedSlotTitle}",
-                                posture = earbudState.posture,
-                                enabled = true,
-                                earbudOnlyGuard = true,
-                                voiceCueActive = isListeningVoice,
-                                isRecording = isRecording,
-                                forceBypassCooldown = true
-                            )
-                            earbudState = earbudState.copy(
-                                lastWhisperText = if (decision.shouldSpeak) decision.text else earbudState.lastWhisperText,
-                                lastBlockedReason = if (decision.shouldSpeak) "" else decision.reason
-                            )
-                        }
-                    )
-                }
-
-                // 现场悬浮提词器 2.0（仅在用户切换为「紧凑悬浮」位置时在此展示；默认「贴近镜头」置顶）
-                AnimatedVisibility(visible = showTeleprompter && teleprompterState.placement == TeleprompterPlacement.FLOATING_COMPACT) {
-                    EyeLineTeleprompterCard(
-                        state = teleprompterState,
-                        onToggleAdaptive = {
-                            teleprompterController.setAdaptiveEnabled(!teleprompterState.adaptiveEnabled)
-                            teleprompterState = teleprompterController.state
-                        },
-                        onTogglePlacement = {
-                            teleprompterController.setPlacement(TeleprompterPlacement.EYE_LINE_TOP)
-                            teleprompterState = teleprompterController.state
-                        },
-                        onStepBack = {
-                            teleprompterController.stepBackLine()
-                            teleprompterState = teleprompterController.state
-                        },
-                        onReset = {
-                            teleprompterController.reset()
-                            teleprompterState = teleprompterController.state
-                        },
-                        onCycleSpeed = {
-                            val nextCps = when {
-                                teleprompterState.charsPerSecond < 3.5f -> 4.2f
-                                teleprompterState.charsPerSecond < 5.0f -> 5.8f
-                                else -> 3.0f
-                            }
-                            teleprompterController.setSpeed(nextCps)
-                            teleprompterState = teleprompterController.state
-                        }
-                    )
-                }
-
-                // 开拍前 1 秒防翻车体检 + 迷你实时直方图 / 伪色开关 + 定格/延时切换
-                LaunchedEffect(falseColorEnabled) {
-                    if (!falseColorEnabled) {
-                        falseColorBitmap = null
-                        return@LaunchedEffect
-                    }
-                    while (falseColorEnabled) {
-                        val raw = runCatching { previewView.bitmap }.getOrNull()
-                        if (raw != null && !raw.isRecycled) {
-                            val mapped = withContext(Dispatchers.Default) {
-                                val sw = 72
-                                val sh = (raw.height * sw / raw.width.coerceAtLeast(1)).coerceIn(48, 128)
-                                val small = Bitmap.createScaledBitmap(raw, sw, sh, false)
-                                val px = IntArray(sw * sh)
-                                small.getPixels(px, 0, sw, 0, 0, sw, sh)
-                                for (i in px.indices) {
-                                    val c = px[i]
-                                    val luma = (((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
-                                    px[i] = com.cuelens.app.camera.ExposureMonitorEngine.classifyLuma(luma).argb
-                                }
-                                small.setPixels(px, 0, sw, 0, 0, sw, sh)
-                                small
-                            }
-                            falseColorBitmap = mapped
-                        }
-                        delay(420L)
-                    }
-                }
-                // 每 10 秒刷新一次电池与热状态 IPC，避免录中每秒跨进程查询引发微卡顿
-                val preRollBucket = recordingElapsedSec / 10
-                val preRollBattery = remember(preRollBucket, clips.size) {
-                    val intent = runCatching { context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) }.getOrNull()
-                    val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
-                    val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, 100)?.takeIf { it > 0 } ?: 100
-                    if (level >= 0) (level * 100 / scale) else -1
-                }
-                val preRollThermal = remember(preRollBucket, clips.size) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                        runCatching { pm?.currentThermalStatus ?: 0 }.getOrDefault(0)
-                    } else 0
-                }
-                val preRollReport = remember(preRollBattery, preRollThermal, storageSummary.second, liveMetrics.sharpnessScore, liveMetrics.stabilityScore) {
-                    PreRollCheckEngine.evaluate(
-                        batteryPercent = preRollBattery,
-                        thermalStatus = preRollThermal,
-                        freeStorageGb = storageSummary.second.toFloat(),
-                        sharpnessScore = liveMetrics.sharpnessScore,
-                        stabilityScore = liveMetrics.stabilityScore
-                    )
-                }
-                // 定格 / 延时真实抓帧与 MP4 合成协程
-                LaunchedEffect(timelapseCaptureNonce) {
-                    if (timelapseCaptureNonce == 0) return@LaunchedEffect
-                    val bmp = runCatching { previewView.bitmap }.getOrNull()
-                    if (bmp == null) {
-                        timelapseState = timelapseState.copy(statusMessage = "未取到预览画面，请稍后重试")
-                        return@LaunchedEffect
-                    }
-                    val saved = TimelapseEncoder.saveFrameJpeg(timelapseDir, timelapseFrames.size + 1, bmp)
-                    if (saved != null) {
-                        timelapseFrames.add(saved)
-                        timelapseState = timelapseState.copy(
-                            capturedFrames = timelapseFrames.size,
-                            statusMessage = ""
-                        )
-                    } else {
-                        timelapseState = timelapseState.copy(statusMessage = "保存帧失败，请检查存储空间")
-                    }
-                }
-                LaunchedEffect(timelapseAutoRunning, timelapseState.mode, showTimelapseBar) {
-                    if (!timelapseAutoRunning || !showTimelapseBar || timelapseState.mode == CaptureTimelapseMode.STOP_MOTION) {
-                        return@LaunchedEffect
-                    }
-                    val interval = timelapseState.mode.defaultIntervalMs.coerceAtLeast(1_000L)
-                    while (timelapseAutoRunning && showTimelapseBar) {
-                        timelapseCaptureNonce += 1
-                        delay(interval)
-                    }
-                }
-                LaunchedEffect(timelapseEncodeNonce) {
-                    if (timelapseEncodeNonce == 0 || timelapseFrames.size < 2) return@LaunchedEffect
-                    timelapseAutoRunning = false
-                    timelapseState = timelapseState.copy(isEncoding = true, statusMessage = "")
-                    val clipsDir = File(context.filesDir, "clips").apply { mkdirs() }
-                    val outFile = File(clipsDir, "timelapse_${System.currentTimeMillis()}.mp4")
-                    val encoded = TimelapseEncoder.encodeFramesToMp4(
-                        frameFiles = timelapseFrames.toList(),
-                        outFile = outFile,
-                        fps = timelapseState.mode.targetFps
-                    )
-                    if (encoded != null) {
-                        val (mp4, durMs) = encoded
-                        onClipSaved(mp4.absolutePath, durMs, "${timelapseState.mode.label}合成（${timelapseFrames.size}帧）", "[]")
-                        TimelapseEncoder.clearFrames(timelapseDir)
-                        timelapseFrames.clear()
-                        timelapseState = timelapseState.copy(
-                            capturedFrames = 0,
-                            isEncoding = false,
-                            statusMessage = "已合成 MP4 并加入项目"
-                        )
-                    } else {
-                        timelapseState = timelapseState.copy(
-                            isEncoding = false,
-                            statusMessage = "合成失败，请重试或减少帧数"
-                        )
-                    }
-                }
-
-                AnimatedVisibility(visible = !hudCompactMode) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.weight(1f)) {
-                                PreRollCheckStrip(report = preRollReport)
-                                if (falseColorEnabled) {
-                                    FalseColorLegendBar()
-                                } else {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        StudioPill(
-                                            onClick = { showTimelapseBar = !showTimelapseBar },
-                                            containerColor = if (showTimelapseBar) CueColors.AccentBlue else Color(0xB80F172A),
-                                            horizontalPadding = 8.dp,
-                                            verticalPadding = 3.dp,
-                                            cornerRadius = 8.dp
-                                        ) {
-                                            Text(
-                                                text = if (showTimelapseBar) "收起定格/延时" else "定格/延时拍",
-                                                fontSize = 9.sp,
-                                                color = Color.White,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                        StudioPill(
-                                            onClick = {
-                                                val next = !showMovementCoach
-                                                showMovementCoach = next
-                                                cameraPrefs.edit().putBoolean("camera_movement_coach_enabled", next).apply()
-                                            },
-                                            containerColor = if (showMovementCoach) Color(0xFF059669) else Color(0xB80F172A),
-                                            horizontalPadding = 8.dp,
-                                            verticalPadding = 3.dp,
-                                            cornerRadius = 8.dp
-                                        ) {
-                                            Text(
-                                                text = if (showMovementCoach) "运镜教练开" else "运镜教练",
-                                                fontSize = 9.sp,
-                                                color = Color.White,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                        StudioPill(
-                                            onClick = {
-                                                val next = socialSafeZone.next()
-                                                socialSafeZone = next
-                                                cameraPrefs.edit().putString("camera_social_safe_zone", next.name).apply()
-                                            },
-                                            containerColor = if (socialSafeZone != SocialSafeZone.OFF) Color(0xFF2563EB) else Color(0xB80F172A),
-                                            horizontalPadding = 8.dp,
-                                            verticalPadding = 3.dp,
-                                            cornerRadius = 8.dp
-                                        ) {
-                                            Text(
-                                                text = socialSafeZone.shortLabel,
-                                                fontSize = 9.sp,
-                                                color = Color.White,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                        StudioPill(
-                                            onClick = { showClapperboard = true },
-                                            containerColor = Color(0xB80F172A),
-                                            horizontalPadding = 8.dp,
-                                            verticalPadding = 3.dp,
-                                            cornerRadius = 8.dp
-                                        ) {
-                                            Text(
-                                                text = "场记板",
-                                                fontSize = 9.sp,
-                                                color = Color.White,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            Spacer(Modifier.width(6.dp))
-                            MiniLumaHistogramHud(
-                                bins = liveMetrics.lumaHistogram,
-                                falseColorEnabled = falseColorEnabled,
-                                onToggleFalseColor = { falseColorEnabled = !falseColorEnabled }
-                            )
-                        }
-                        val lightHour = remember(recordingElapsedSec / 60) {
-                            java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-                        }
-                        val lightRadar = remember(lightHour, liveMetrics.lumaHistogram) {
-                            LightRadarEngine.evaluate(lightHour, liveMetrics)
-                        }
-                        LightRadarStrip(report = lightRadar)
-                        AnimatedVisibility(visible = showMovementCoach) {
-                            CameraMovementCoachHud(state = movementCoachState)
-                        }
-                        if (showClapperboard) {
-                            val activeSlot = slots.firstOrNull { it.id == lockedSlotId }
-                                ?: slots.firstOrNull { !it.isCompleted }
-                                ?: slots.firstOrNull()
-                            val sceneIdx = if (activeSlot != null) (activeSlot.orderIndex + 1) else 1
-                            DigitalClapperboardDialog(
-                                projectTitle = project?.title.orEmpty(),
-                                sceneTitle = activeSlot?.title.orEmpty(),
-                                sceneIndex = sceneIdx,
-                                initialTake = clapperTakeNumber,
-                                onClapMarked = { noteTag, nextTake ->
-                                    clapperTakeNumber = nextTake
-                                    pendingVoiceNote = if (pendingVoiceNote.isBlank()) {
-                                        noteTag
-                                    } else {
-                                        "${pendingVoiceNote.replace(Regex("\\[场记板·[^\\]]+\\]"), "").trim()} $noteTag"
-                                    }
-                                    voiceStatusHint = "已打板标记 $noteTag"
-                                },
-                                onDismiss = { showClapperboard = false }
-                            )
-                        }
-                        AnimatedVisibility(visible = showTimelapseBar) {
-                            TimelapseModeBar(
-                                state = timelapseState,
-                                autoRunning = timelapseAutoRunning,
-                                onSelectMode = { mode ->
-                                    timelapseAutoRunning = false
-                                    timelapseState = timelapseState.copy(mode = mode, statusMessage = "")
-                                },
-                                onCaptureFrame = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    timelapseCaptureNonce += 1
-                                },
-                                onToggleAuto = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    timelapseAutoRunning = !timelapseAutoRunning
-                                },
-                                onEncodeToClip = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    timelapseEncodeNonce += 1
-                                },
-                                onReset = {
-                                    timelapseAutoRunning = false
-                                    TimelapseEncoder.clearFrames(timelapseDir)
-                                    timelapseFrames.clear()
-                                    timelapseState = timelapseState.copy(capturedFrames = 0, statusMessage = "")
-                                }
-                            )
-                        }
-                        // 电影级专业相机切换栏 & 专业状态 HUD（随拍 / 电影专业 + L/R 电平 + 编码存储）
-                        ProCinemaTopHudBar(
-                    proSettings = proSettings,
-                    liveMetrics = liveMetrics,
-                    isRecording = isRecording,
-                    vuTick = vuTick,
-                    storageMin = storageSummary.first,
-                    storageGb = storageSummary.second,
-                    onToggleProMode = { enabled ->
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        proSettings = proSettings.copy(enabled = enabled)
-                        if (!enabled) {
-                            activeProControlTab = null
-                            aiAdviceBanner = null
-                            aiAdviceState = null
-                        }
-                    },
-                    onCycleLutPreview = {
-                        val allLuts = ColorLutPreset.entries
-                        val nextIdx = (allLuts.indexOf(proSettings.previewLut) + 1) % allLuts.size
-                        proSettings = proSettings.copy(enabled = true, previewLut = allLuts[nextIdx])
-                    },
-                    onRunAiCameraAdvice = requestAiAdvice
-                )
-                    }
-                }
-
-                AnimatedVisibility(visible = aiAdviceBanner != null && proSettings.enabled && aiAdviceState == null) {
-                    StudioCard(
-                        cornerRadius = 12.dp,
-                        containerColor = Color(0xD80F172A),
-                        borderColor = CueColors.AccentBlue.copy(alpha = 0.7f),
-                        contentPadding = 8.dp
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Icon(
-                                    imageVector = CueLineIcons.AiTune,
-                                    contentDescription = null,
-                                    tint = Color(0xFF93C5FD),
-                                    modifier = Modifier.size(13.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text(
-                                    text = "AI 配参已生效：${aiAdviceBanner.orEmpty()}",
-                                    fontSize = 10.sp,
-                                    color = Color(0xFF93C5FD),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (settingsBeforeAdvice != null) {
-                                Text(
-                                    text = "撤销",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFFFBBF24),
+                            directorWhisperBanner?.let { banner ->
+                                Box(
                                     modifier = Modifier
-                                        .clickable { undoAiAdvice() }
-                                        .padding(start = 8.dp)
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xE60284C7))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = banner,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
+                            val ctxState = contextDirectorState
+                            if (showContextDirector && ctxState != null && !proSettings.enabled) {
+                                com.cuelens.app.ui.components.ContextDirectorStrip(
+                                    state = ctxState,
+                                    onActionClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        when (ctxState.actionType) {
+                                            com.cuelens.app.contextdirector.ContextActionType.MARK_HIGHLIGHT -> {
+                                                if (activeRecording != null) {
+                                                    val tMs = (System.currentTimeMillis() - recordingStartMs).coerceAtLeast(200L)
+                                                    activeBookmarks.add(tMs)
+                                                    voiceStatusHint = "情境推荐：已打高光点 (${tMs / 1000f}s)"
+                                                } else {
+                                                    voiceStatusHint = "开录后可打高光点"
+                                                }
+                                            }
+                                            com.cuelens.app.contextdirector.ContextActionType.SWITCH_SLOT,
+                                            com.cuelens.app.contextdirector.ContextActionType.SHOOT_DETAIL -> {
+                                                ctxState.recommendedSlotId?.let { onLockSlot(it) }
+                                            }
+                                            com.cuelens.app.contextdirector.ContextActionType.LOCK_WB_WARM -> {
+                                                proSettings = proSettings.copy(enabled = true)
+                                                voiceStatusHint = "已开启专业面板，可微调暖白平衡"
+                                            }
+                                            com.cuelens.app.contextdirector.ContextActionType.SHOOT_ESTABLISHING -> {
+                                                voiceStatusHint = "请放慢脚步拍 3–5 秒环境空镜"
+                                            }
+                                            com.cuelens.app.contextdirector.ContextActionType.NONE -> Unit
+                                        }
+                                    },
+                                    onDismiss = {
+                                        showContextDirector = false
+                                        cameraPrefs.edit().putBoolean("camera_context_director_enabled", false).apply()
+                                    }
                                 )
                             }
-                            Text(
-                                text = "关闭",
-                                fontSize = 10.sp,
-                                color = Color.White.copy(alpha = 0.7f),
-                                modifier = Modifier
-                                    .clickable { aiAdviceBanner = null }
-                                    .padding(start = 8.dp)
+                            AnimatedVisibility(visible = showMovementCoach) {
+                                CameraMovementCoachHud(state = movementCoachState)
+                            }
+                            AnimatedVisibility(visible = showTimelapseBar) {
+                                TimelapseModeBar(
+                                    state = timelapseState,
+                                    autoRunning = timelapseAutoRunning,
+                                    onSelectMode = { mode ->
+                                        timelapseAutoRunning = false
+                                        timelapseState = timelapseState.copy(mode = mode, statusMessage = "")
+                                    },
+                                    onCaptureFrame = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        timelapseCaptureNonce += 1
+                                    },
+                                    onToggleAuto = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        timelapseAutoRunning = !timelapseAutoRunning
+                                    },
+                                    onEncodeToClip = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        timelapseEncodeNonce += 1
+                                    },
+                                    onReset = {
+                                        timelapseAutoRunning = false
+                                        TimelapseEncoder.clearFrames(timelapseDir)
+                                        timelapseFrames.clear()
+                                        timelapseState = timelapseState.copy(capturedFrames = 0, statusMessage = "")
+                                    }
+                                )
+                            }
+                            // 电影级专业相机切换栏 & 专业状态 HUD（随拍 / 电影专业 + L/R 电平 + 编码存储）
+                            ProCinemaTopHudBar(
+                        proSettings = proSettings,
+                        liveMetrics = liveMetrics,
+                        isRecording = isRecording,
+                        vuTick = vuTick,
+                        storageMin = storageSummary.first,
+                        storageGb = storageSummary.second,
+                        onToggleProMode = { enabled ->
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            proSettings = proSettings.copy(enabled = enabled)
+                            if (!enabled) {
+                                activeProControlTab = null
+                                aiAdviceBanner = null
+                                aiAdviceState = null
+                            }
+                        },
+                        onCycleLutPreview = {
+                            val allLuts = ColorLutPreset.entries
+                            val nextIdx = (allLuts.indexOf(proSettings.previewLut) + 1) % allLuts.size
+                            proSettings = proSettings.copy(enabled = true, previewLut = allLuts[nextIdx])
+                        },
+                        onRunAiCameraAdvice = requestAiAdvice
+                    )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = aiAdviceBanner != null && proSettings.enabled && aiAdviceState == null) {
+                        CameraAiAdviceBannerCard(
+                            bannerText = aiAdviceBanner.orEmpty(),
+                            canUndo = settingsBeforeAdvice != null,
+                            onUndo = { undoAiAdvice() },
+                            onDismiss = { aiAdviceBanner = null }
+                        )
+                    }
+                    if (!isTablet && proSettings.enabled) proConsole()
+                }
+            }
+
+            if (isTablet) {
+                if (cleanViewfinder) {
+                    // 纯净取景（平板 / 横屏大屏）：收起工具面板，只保留退出按钮、录制状态与重要错误
+                    CameraCleanModeBar(
+                        elapsedSeconds = if (isRecording) recordingElapsedSec else null,
+                        onExit = { setCleanViewfinder(false) },
+                        modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)
+                    )
+                    ViewfinderCleanModeLogic.cleanModeCaption(
+                        note = directorWhisperBanner ?: cameraHudNote,
+                        isSavingGuidedClip = isSavingGuidedClip,
+                        isRecording = isRecording,
+                        stableTargetMs = reshootStableTargetMs,
+                        stableTakeMs = stableTakeMs
+                    )?.let { text ->
+                        CameraPhoneCaption(
+                            text = text,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 64.dp, start = 12.dp, end = 12.dp),
+                            expanded = (directorWhisperBanner ?: cameraHudNote) != null
+                        )
+                    }
+                } else {
+                    val reservedPx = if (showFramingCoach && framingCoachState?.primary != null) {
+                        maxOf(coachOverlayHeightPx, bottomDockHeightPx)
+                    } else bottomDockHeightPx
+                    val reservedHeight = with(LocalDensity.current) { reservedPx.toDp() }
+                    Box(
+                        modifier = Modifier.fillMaxWidth().align(Alignment.TopCenter)
+                            .statusBarsPadding().padding(horizontal = 10.dp, vertical = 10.dp)
+                            .padding(bottom = reservedHeight).verticalScroll(rememberScrollState())
+                    ) { detailedControls() }
+                }
+                // 连续保存简短反馈（平板 / 横屏同样可见，约 1.8 秒后自动消失）
+                if (saveFeedbackVisible) {
+                    saveFeedback?.let { fb ->
+                        CameraSaveFeedbackPill(
+                            state = fb,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = if (cleanViewfinder) 60.dp else 92.dp)
+                        )
+                    }
+                }
+            } else {
+                var showPhoneTools by remember { mutableStateOf(false) }
+                var pendingShotSuggestion by remember(project.id) { mutableStateOf<CameraShotSuggestion?>(null) }
+                var showMonitorPairing by remember { mutableStateOf(false) }
+                val lockedSlot = slots.firstOrNull { it.id == lockedSlotId }
+                val director = contextDirectorState.takeIf { showContextDirector }
+                // 任务卡 02：手机「下一镜」直接读取统一计划——已锁定时取下一个未完成目标，无缺口时是可选补拍。
+                val nextSlot = slots.firstOrNull { it.id == gapRadar.nextSuggestedSlotId }
+                val isOptionalRetake = gapRadar.nextShotIsOptionalRetake && nextSlot != null
+                val shotSuggestion = CameraShotSuggestion(
+                    radar = gapRadar,
+                    director = director.takeIf {
+                        nextSlot == null || it?.recommendedSlotId == nextSlot.id || isOptionalRetake
+                    },
+                    slot = nextSlot,
+                    isRetake = isOptionalRetake,
+                    framingHint = framingCoachState?.primary?.headline.takeIf { showFramingCoach }
+                )
+                var showCloudCue by remember { mutableStateOf(false) }
+                LaunchedEffect(liveDirectorHint?.updatedAtMs, showCloudCue) {
+                    if (showCloudCue) {
+                        delay(6_000L)
+                        showCloudCue = false
+                    }
+                }
+                val cloudTip = if (showCloudCue && !isRecording) {
+                    if (isAnalyzingLiveScene) "正在分析画面…" else liveDirectorHint?.liveTip
+                } else null
+                val note = directorWhisperBanner ?: cameraHudNote ?: cloudTip
+                val cue = if (cleanViewfinder) {
+                    // 纯净取景：只保留重要错误 / 正在保存补拍 / 已拍到目标稳定秒数，普通引导与建议全部收起
+                    ViewfinderCleanModeLogic.cleanModeCaption(
+                        note = note,
+                        isSavingGuidedClip = isSavingGuidedClip,
+                        isRecording = isRecording,
+                        stableTargetMs = reshootStableTargetMs,
+                        stableTakeMs = stableTakeMs
+                    )
+                } else when {
+                    isSavingGuidedClip -> "正在保存补拍…"
+                    note != null -> note
+                    isRecording && reshootStableTargetMs != null ->
+                        if (stableTakeMs >= reshootStableTargetMs) "已拍到 ${reshootStableTargetMs / 1000} 秒稳定画面"
+                        else "稳定画面 ${stableTakeMs / 1000} / ${reshootStableTargetMs / 1000} 秒"
+                    reshootTitle != null && !isRecording -> if (expandReshoot && !reshootDetail.isNullOrBlank()) {
+                        reshootDetail
+                    } else {
+                        "补拍 · $reshootTitle"
+                    }
+                    isRecording -> null
+                    !showQuickCue -> null
+                    // R14：质量助手有建议时让出字幕位，避免与取景教练 / 构图提示同时出现（一次只显示最重要一条）。
+                    qualityAssistantState.tip != null -> null
+                    refAlignment != null -> "参考构图 · " + refAlignment.guidanceText
+                    showFramingCoach && framingCoachState?.primary?.tone == com.cuelens.app.model.CoachTone.WARN ->
+                        framingCoachState?.primary?.headline
+                    lockedSlot != null -> "当前镜头 · " + lockedSlot.title
+                    nextSlot != null && isOptionalRetake -> "可选补拍 · " + nextSlot.title
+                    nextSlot != null -> "下一镜 · " + nextSlot.title
+                    showFramingCoach -> framingCoachState?.primary?.headline
+                    else -> null
+                }
+                Column(Modifier.align(Alignment.TopCenter), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (cleanViewfinder) {
+                        // 纯净取景：顶部只保留「退出纯净模式」与录制状态（红点 + 计时），随时可一键恢复
+                        CameraCleanModeBar(
+                            elapsedSeconds = recordingElapsedSec.takeIf { isRecording },
+                            onExit = { setCleanViewfinder(false) },
+                            modifier = Modifier.statusBarsPadding()
+                        )
+                    } else {
+                        CameraPhoneTopBar(
+                            title = if (proSettings.enabled) "电影专业" else "随拍",
+                            elapsedSeconds = recordingElapsedSec.takeIf { isRecording },
+                            highlights = activeBookmarks.size,
+                            monitoring = directorHosting,
+                            onBack = onGoProjects,
+                            onTools = { showPhoneTools = true },
+                            onMarkHighlight = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                val timestamp = (System.currentTimeMillis() - recordingStartMs).coerceAtLeast(200L)
+                                activeBookmarks.add(timestamp)
+                                voiceStatusHint = "已标记高光"
+                            }
+                        )
+                    }
+                    if (showTeleprompter && !cleanViewfinder) {
+                        teleprompterState.activeLine?.text?.takeIf { it.isNotBlank() }?.let { line ->
+                            CameraPhoneCaption(line, Modifier.padding(horizontal = 12.dp), expanded = true)
+                        }
+                    }
+                    // 连续保存简短反馈：后一条直接替换前一条，约 1.8 秒后自动消失
+                    if (saveFeedbackVisible) {
+                        saveFeedback?.let { fb ->
+                            CameraSaveFeedbackPill(
+                                state = fb,
+                                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 2.dp)
                             )
                         }
                     }
+                    // R14 质量助手（手机）：顶部栏下方、镜头中心之上；不遮挡录制计时、底部录制键与镜头中心目标。
+                    // 纯净取景 / 关闭「现场提示」时由采样协程隐藏（不消耗冷却）。
+                    if (!cleanViewfinder) {
+                        qualityAssistantState.tip?.let { tip ->
+                            CaptureQualityTipPill(
+                                tip = tip,
+                                onMuteForTake = {
+                                    qualityAssistantState = qualityAssistant.muteForTake(SystemClock.elapsedRealtime())
+                                },
+                                onHide = {
+                                    qualityAssistantState = qualityAssistant.hideCurrentTip(SystemClock.elapsedRealtime())
+                                },
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .padding(start = 12.dp, end = 12.dp, top = 2.dp)
+                            )
+                        }
+                    }
+                }
+                // 停录回顾卡显示时让出底部字幕位，避免两块浮层重叠（回顾卡见下方取景器底部）。
+                if (postTakeReview == null) cue?.let { text ->
+                    val bottomInset = with(LocalDensity.current) { bottomDockHeightPx.toDp() }
+                    CameraPhoneCaption(
+                        text = text,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                            .padding(start = 12.dp, end = 12.dp, bottom = bottomInset + 8.dp),
+                        expanded = note != null || expandReshoot,
+                        onClick = if (note == null && !isRecording && !isSavingGuidedClip) ({
+                            when {
+                                reshootTitle != null -> expandReshoot = !expandReshoot
+                                refAlignment != null -> showPhoneTools = true
+                                else -> pendingShotSuggestion = shotSuggestion
+                            }
+                        }) else null
+                    )
+                }
+
+                if (showPhoneTools && !isRecording) {
+                    CameraPhoneToolSheet(
+                        onDismiss = { showPhoneTools = false },
+                        reference = if (refAlignment != null) ({
+                            CameraPhoneReferenceControls(
+                                score = refAlignment.matchScore,
+                                opacity = referenceOverlayOpacity,
+                                onOpacityChange = { referenceOverlayOpacity = it },
+                                onClear = {
+                                    referenceBlueprint = null
+                                    referenceOverlayBitmap?.recycle()
+                                    referenceOverlayBitmap = null
+                                }
+                            )
+                        }) else null,
+                        actions = listOf(
+                            CameraToolAction("下一镜", "查看建议和依据") {
+                                showPhoneTools = false
+                                pendingShotSuggestion = shotSuggestion
+                            },
+                            CameraToolAction("现场提示", if (showQuickCue) "取景时显示" else "已隐藏") {
+                                showQuickCue = !showQuickCue
+                                cameraPrefs.edit().putBoolean("camera_phone_show_quick_cue", showQuickCue).apply()
+                            },
+                            CameraToolAction("提词器", if (showTeleprompter) "已开启" else "已关闭") {
+                                showTeleprompter = !showTeleprompter
+                                if (showTeleprompter) showPhoneTools = false
+                            },
+                            CameraToolAction("网格与水平仪", if (showGridAndLevel) "已开启" else "已关闭") {
+                                showGridAndLevel = !showGridAndLevel
+                            },
+                            CameraToolAction(
+                                ViewfinderCleanModeLogic.ENTER_LABEL,
+                                ViewfinderCleanModeLogic.toolsToggleState(cleanViewfinder)
+                            ) {
+                                showPhoneTools = false
+                                setCleanViewfinder(!cleanViewfinder)
+                            },
+                            CameraToolAction("参考构图", if (referenceBlueprint != null) "已添加参考" else "导入参考图") {
+                                showPhoneTools = false
+                                showReferenceCoachDialog = true
+                            },
+                            CameraToolAction("导演监看", if (directorHosting) "查看配对信息" else "局域网协作") {
+                                showPhoneTools = false
+                                if (directorHosting) showMonitorPairing = true else confirmDirectorHosting = true
+                            },
+                            CameraToolAction("取景教练", if (showFramingCoach) "已开启" else "已关闭") {
+                                toggleFramingCoach()
+                            },
+                            CameraToolAction("拍摄模式", if (proSettings.enabled) "电影专业" else "随拍") {
+                                val enabled = !proSettings.enabled
+                                proSettings = proSettings.copy(enabled = enabled)
+                                if (!enabled) {
+                                    activeProControlTab = null
+                                    aiAdviceBanner = null
+                                    aiAdviceState = null
+                                }
+                            },
+                            CameraToolAction("口令设置", if (voiceCommandEnabled) "已启用口令" else "已关闭口令") {
+                                showPhoneTools = false
+                                showVoiceCommandDialog = true
+                            },
+                            CameraToolAction("AI 看一眼", if (vlmConfig.hasValidKey) "分析当前画面" else "端侧提示") {
+                                showPhoneTools = false
+                                if (vlmConfig.hasValidKey) {
+                                    showCloudCue = true
+                                    triggerLiveAiCheck(true)
+                                } else {
+                                    pendingShotSuggestion = shotSuggestion
+                                }
+                            },
+                            CameraToolAction("分镜", "选择要拍的镜头") {
+                                showPhoneTools = false
+                                onOpenStoryboard()
+                            }
+                        ),
+                        details = { detailedControls() }
+                    )
+                }
+                if (isRecording) {
+                    LaunchedEffect(Unit) {
+                        showPhoneTools = false
+                        pendingShotSuggestion = null
+                    }
+                }
+                if (showMonitorPairing && directorHosting) {
+                    CueAlertDialog(
+                        onDismissRequest = { showMonitorPairing = false },
+                        title = { CueDialogTitle("导演监看配对") },
+                        text = { Text(directorHostInfo + "\n请在对端的「拍剪接力 → 导演监看」中输入地址和 PIN。") },
+                        confirmButton = { CuePrimaryButton("返回取景", onClick = { showMonitorPairing = false }) },
+                        dismissButton = {
+                            CueTextAction("停止监看", onClick = {
+                                directorHosting = false
+                                showMonitorPairing = false
+                            })
+                        }
+                    )
+                }
+                val proposed = pendingShotSuggestion
+                if (proposed != null && !isRecording) {
+                    val suggestedSlot = slots.firstOrNull { it.id == proposed.slot?.id }
+                    CameraNextShotDialog(
+                        radar = proposed.radar,
+                        director = proposed.director,
+                        isRetake = proposed.isRetake,
+                        recommendation = suggestedSlot?.title,
+                        framingHint = proposed.framingHint,
+                        canUseRecommendation = suggestedSlot != null && suggestedSlot.id != lockedSlotId,
+                        basisLabel = proposed.radar.nextShotBasisLabel,
+                        onFeedback = suggestedSlot?.takeUnless { proposed.isRetake }?.let { slot ->
+                            { useful -> onCalibrateGapHint(ShotType.fromNameSafe(slot.shotType), useful) }
+                        },
+                        onUseRecommendation = {
+                            suggestedSlot?.let { onLockSlot(it.id) }
+                            pendingShotSuggestion = null
+                        },
+                        onStoryboard = {
+                            pendingShotSuggestion = null
+                            onOpenStoryboard()
+                        },
+                        onDismiss = { pendingShotSuggestion = null }
+                    )
                 }
             }
 
@@ -2594,64 +3186,49 @@ fun CameraCueScreen(
                     .fillMaxWidth()
                     .onSizeChanged { bottomDockHeightPx = it.height }
             ) {
-                if (proSettings.enabled) {
-                    ProCinemaBottomConsole(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                        proSettings = proSettings,
-                        activeTab = activeProControlTab,
+                if (isTablet && proSettings.enabled) {
+                    proConsole()
+                } else if (zoomPresets.isNotEmpty() && !useFrontCamera && !cleanViewfinder) {
+                    // 纯净取景时收起缩放胶囊，保持取景画面干净；退出纯净模式后恢复
+                    CameraZoomPresetsRow(
+                        zoomPresets = zoomPresets,
                         minZoomRatio = minZoomRatio,
                         maxZoomRatio = maxZoomRatio,
-                        useFrontCamera = useFrontCamera,
-                        onSelectFocalZoom = { label, ratio ->
-                            val clamped = ratio.coerceIn(minZoomRatio, maxZoomRatio)
+                        currentZoomRatio = currentZoomRatio,
+                        onSelectZoom = { clamped ->
                             currentZoomRatio = clamped
                             boundCamera?.cameraControl?.setZoomRatio(clamped)
-                            proSettings = proSettings.copy(focalMmLabel = label)
                         },
-                        onSelectTab = { tab ->
-                            activeProControlTab = if (activeProControlTab == tab) null else tab
-                        },
-                        onUpdateSettings = { updated ->
-                            proSettings = updated
-                        },
-                        onRunAiCameraAdvice = requestAiAdvice
+                        modifier = Modifier.align(Alignment.Center)
                     )
-                } else if (zoomPresets.isNotEmpty() && !useFrontCamera) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        zoomPresets.forEach { targetZoom ->
-                            val clamped = targetZoom.coerceIn(minZoomRatio, maxZoomRatio)
-                            val active = abs(currentZoomRatio - clamped) < 0.12f
-                            StudioPill(
-                                onClick = {
-                                    currentZoomRatio = clamped
-                                    boundCamera?.cameraControl?.setZoomRatio(clamped)
-                                },
-                                containerColor = if (active) CueColors.InkPrimary else CueColors.HudSurface,
-                                borderColor = CueColors.BorderHairline,
-                                horizontalPadding = 11.dp,
-                                verticalPadding = 5.dp
-                            ) {
-                                Text(
-                                    text = if (targetZoom == 1.0f) "1x" else "${targetZoom}x",
-                                    fontSize = 11.sp,
-                                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (active) CueColors.OnInkPrimary else CueColors.InkPrimary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
                 }
             }
 
-            // AI 取景教练 2.0 引导条：浮在底部控制区上方（按底部控制区实测高度动态避让），不遮挡缩放胶囊 / 专业参数台
-            if (showFramingCoach) {
+            // R14 停录后回顾卡：位于取景器底部、底部控制台之上（手机）或底部参数台 + 语音横幅之上（平板），
+            // 不遮挡录制键 / 计时 / 镜头中心；卡片提供 试听 / 保留 / 重拍 / 跳过（必要时「静音是有意的（空镜）」）。
+            val reviewForCard = postTakeReview
+            if (reviewForCard != null && audioQualityResult != null) {
+                val dockHeightDp = with(LocalDensity.current) { bottomDockHeightPx.toDp() }
+                val tabletVoiceOffset = if (isTablet && showTabletVoiceBanner) 112.dp else 0.dp
+                CaptureTakeReviewOverlay(
+                    state = captureAudioQualityCard,
+                    review = reviewForCard,
+                    onKeep = { req -> onCaptureAudioQualityAction(CaptureAudioQualityAction.KEEP, req.clipId) },
+                    onRetake = { req -> onCaptureAudioQualityAction(CaptureAudioQualityAction.RETAKE, req.clipId) },
+                    onSkip = { req -> onCaptureAudioQualityAction(CaptureAudioQualityAction.SKIP, req.clipId) },
+                    onMarkSilenceIntent = { req ->
+                        onCaptureAudioQualityAction(CaptureAudioQualityAction.MARK_SILENCE_INTENT, req.clipId)
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(start = 12.dp, end = 12.dp, bottom = dockHeightDp + 10.dp + tabletVoiceOffset)
+                        .widthIn(max = 520.dp)
+                )
+            }
+
+            // AI 取景教练 2.0 引导条：浮在底部控制区上方（按底部控制区实测高度动态避让），不遮挡缩放胶囊 / 专业参数台；
+            // R14：质量助手有建议或停录回顾卡显示时让位，避免同时出现多条提示。
+            if (isTablet && showFramingCoach && !cleanViewfinder && postTakeReview == null && qualityAssistantState.tip == null) {
                 framingCoachState?.let { coachState ->
                     val dockHeightDp = with(LocalDensity.current) { bottomDockHeightPx.toDp() }
                     // 平板取景器左下角有导入 / 语音场记横幅时再上移约 112dp，避免两块浮层相邻重叠
@@ -2661,6 +3238,7 @@ fun CameraCueScreen(
                         onDisable = { toggleFramingCoach() },
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
+                            .onSizeChanged { coachOverlayHeightPx = it.height }
                             .padding(
                                 start = 12.dp,
                                 end = 12.dp,
@@ -2723,50 +3301,19 @@ fun CameraCueScreen(
             )
 
             // 平板右侧 136dp 拇指操控台（竖向排列，避免横屏大平板双手抓握够不到底栏）
-            Column(
-                modifier = Modifier
-                    .width(136.dp)
-                    .fillMaxHeight()
-                    .background(CueColors.CardSurface)
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 18.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    CameraGoEditThumb(
-                        latestThumb = latestThumb,
-                        clipsCount = clips.size,
-                        onGoEdit = onGoEdit
-                    )
-                    CameraImportButton(
-                        onClick = { launchSafeGalleryPicker() }
-                    )
-                }
-
-                CameraShutterButton(
-                    isRecording = isRecording,
-                    onClick = onToggleShutter
-                )
-
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    CameraVoiceCueButton(
-                        isListeningVoice = isListeningVoice,
-                        onToggle = onToggleVoiceCue,
-                        onEditNote = { showNoteDialog = true }
-                    )
-                    CameraFlipButton(
-                        onClick = { if (activeRecording == null) useFrontCamera = !useFrontCamera }
-                    )
-                }
-            }
+            CameraTabletSideConsole(
+                latestThumb = latestThumb,
+                clipsCount = clips.size,
+                isRecording = isRecording,
+                isSaving = isSavingGuidedClip,
+                isListeningVoice = isListeningVoice,
+                onGoEdit = onGoEdit,
+                onImport = { launchSafeGalleryPicker() },
+                onToggleShutter = onToggleShutter,
+                onToggleVoiceCue = onToggleVoiceCue,
+                onEditNote = { showNoteDialog = true },
+                onFlipCamera = { if (activeRecording == null) useFrontCamera = !useFrontCamera }
+            )
         }
     } else {
         Column(
@@ -2782,116 +3329,40 @@ fun CameraCueScreen(
             )
 
             // 底部极简摄影控制台
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(CueColors.CardSurface)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                if (isImporting) {
-                    CueStatusBanner(message = "正在导入视频并运行端侧画质评分...", status = CueStatus.INFO)
-                }
-
-                if (pendingVoiceNote.isNotBlank() || voiceStatusHint != null) {
-                    CameraVoiceNoteBanner(
-                        text = pendingVoiceNote.ifBlank { voiceStatusHint.orEmpty() },
-                        engineLabel = voiceEngineLabel,
-                        onClick = { showNoteDialog = true }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CameraVoiceCueButton(
-                        isListeningVoice = isListeningVoice,
-                        onToggle = onToggleVoiceCue,
-                        onEditNote = { showNoteDialog = true }
-                    )
-                    CameraFlipButton(
-                        onClick = { if (activeRecording == null) useFrontCamera = !useFrontCamera }
-                    )
-                    CameraShutterButton(
-                        isRecording = isRecording,
-                        onClick = onToggleShutter
-                    )
-                    CameraImportButton(
-                        onClick = { launchSafeGalleryPicker() }
-                    )
-                    CameraGoEditThumb(
-                        latestThumb = latestThumb,
-                        clipsCount = clips.size,
-                        onGoEdit = onGoEdit
-                    )
-                }
-            }
+            CameraPhoneBottomConsole(
+                isImporting = isImporting,
+                pendingVoiceNote = pendingVoiceNote,
+                voiceStatusHint = voiceStatusHint,
+                voiceEngineLabel = voiceEngineLabel,
+                isListeningVoice = isListeningVoice,
+                isRecording = isRecording,
+                isSaving = isSavingGuidedClip,
+                latestThumb = latestThumb,
+                clipsCount = clips.size,
+                onEditNote = { showNoteDialog = true },
+                onToggleVoiceCue = onToggleVoiceCue,
+                onFlipCamera = { if (activeRecording == null) useFrontCamera = !useFrontCamera },
+                onToggleShutter = onToggleShutter,
+                onImport = { launchSafeGalleryPicker() },
+                onGoEdit = onGoEdit
+            )
         }
     }
 
     if (showNoteDialog) {
-        // 对话框打开期间持续到达的 partial 结果不覆盖用户已经手动输入的内容。
-        var draft by remember { mutableStateOf(pendingVoiceNote) }
-        val sourceStatus = if (voiceEngineLabel == "端侧离线") CueStatus.SUCCESS else CueStatus.INFO
-        CueAlertDialog(
-            onDismissRequest = { showNoteDialog = false },
-            title = {
-                CueDialogTitle(
-                    title = "补充/修正现场场记",
-                    subtitle = if (lastCapturedClipId != null) {
-                        "保存后将同时绑定到刚拍完的镜头（也可作为下一镜预设场记）"
-                    } else {
-                        "将作为下一镜拍摄时的口述场记标签"
-                    },
-                    icon = Icons.Outlined.GraphicEq,
-                    iconTint = sourceStatus.accent
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    voiceEngineLabel?.let {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("识别来源", fontSize = CueTypography.noteSize, lineHeight = CueTypography.noteLine, color = CueColors.InkSecondary)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            CueTag(text = it, status = sourceStatus)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "结果可手动修正",
-                                fontSize = CueTypography.noteSize,
-                                lineHeight = CueTypography.noteLine,
-                                color = CueColors.InkSecondary
-                            )
-                        }
-                    }
-                    CueTextField(
-                        value = draft,
-                        onValueChange = { draft = it },
-                        label = "例如：这家手冲咖啡48块，窗边阳光很好",
-                        minLines = 2,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+        CameraNoteEditDialog(
+            initialNote = pendingVoiceNote,
+            voiceEngineLabel = voiceEngineLabel,
+            lastCapturedClipId = lastCapturedClipId,
+            onSave = { trimmed ->
+                pendingVoiceNote = trimmed
+                if (trimmed.isNotBlank()) {
+                    lastCapturedClipId?.let { cid -> onAttachVoiceNote(cid, trimmed) }
                 }
+                voiceStatusHint = null
+                showNoteDialog = false
             },
-            confirmButton = {
-                CuePrimaryButton(
-                    text = "保存场记",
-                    onClick = {
-                        pendingVoiceNote = draft.trim()
-                        if (draft.isNotBlank()) {
-                            lastCapturedClipId?.let { cid -> onAttachVoiceNote(cid, draft.trim()) }
-                        }
-                        voiceStatusHint = null
-                        showNoteDialog = false
-                    }
-                )
-            },
-            dismissButton = {
-                CueTextAction(text = "取消", onClick = { showNoteDialog = false }, status = CueStatus.NEUTRAL)
-            }
+            onDismiss = { showNoteDialog = false }
         )
     }
 
@@ -2921,262 +3392,3 @@ fun CameraCueScreen(
     }
 }
 
-/** 语音口令轻提示音（仅在非录像状态调用；录像中不发声，避免把提示音录进原声）。 */
-private fun playVoiceCommandBeep() {
-    runCatching {
-        val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 45)
-        tone.startTone(ToneGenerator.TONE_PROP_BEEP, 90)
-        Handler(Looper.getMainLooper()).postDelayed({ runCatching { tone.release() } }, 240L)
-    }
-}
-
-/** 场记横幅：识别来源标签（系统识别 / 端侧离线）+ 识别文本，整卡可点击打开修正弹窗。 */
-@Composable
-private fun CameraVoiceNoteBanner(
-    text: String,
-    engineLabel: String? = null,
-    onClick: () -> Unit
-) {
-    val sourceStatus = if (engineLabel == "端侧离线") CueStatus.SUCCESS else CueStatus.INFO
-    StudioCard(
-        cornerRadius = CueDimens.radiusLg,
-        containerColor = CueColors.SurfaceMuted,
-        contentPadding = CueDimens.spaceMd,
-        onClick = onClick
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = CueDimens.touchTarget),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                Icons.Outlined.GraphicEq,
-                contentDescription = null,
-                tint = CueColors.AccentBlue,
-                modifier = Modifier.size(CueDimens.iconSizeMd)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                engineLabel?.let {
-                    CueTag(text = it, status = sourceStatus)
-                    Spacer(modifier = Modifier.height(4.dp))
-                }
-                Text(
-                    text = text,
-                    fontSize = CueTypography.captionSize,
-                    lineHeight = CueTypography.captionLine,
-                    color = CueColors.InkPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "修正",
-                fontSize = CueTypography.captionSize,
-                lineHeight = CueTypography.captionLine,
-                fontWeight = CueTypography.emphasisWeight,
-                color = CueColors.AccentBlue
-            )
-        }
-    }
-}
-
-@Composable
-private fun CameraVoiceCueButton(
-    isListeningVoice: Boolean,
-    onToggle: () -> Unit,
-    onEditNote: () -> Unit
-) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        StudioPill(
-            onClick = onToggle,
-            containerColor = if (isListeningVoice) CueColors.AccentBlue else CueColors.SurfaceMuted,
-            horizontalPadding = 13.dp,
-            verticalPadding = 13.dp
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Mic,
-                contentDescription = "说场记",
-                tint = if (isListeningVoice) CueColors.OnInkPrimary else CueColors.InkPrimary,
-                modifier = Modifier.size(21.dp)
-            )
-        }
-        // 文字入口同样保留 ≥48dp 触控热区
-        Box(
-            modifier = Modifier
-                .sizeIn(minWidth = CueDimens.touchTarget, minHeight = CueDimens.touchTarget)
-                .clickable { onEditNote() },
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = if (isListeningVoice) "停止" else "说场记",
-                fontSize = CueTypography.noteSize,
-                lineHeight = CueTypography.noteLine,
-                color = CueColors.InkSecondary
-            )
-        }
-    }
-}
-
-@Composable
-private fun CameraFlipButton(onClick: () -> Unit) {
-    StudioPill(
-        onClick = onClick,
-        containerColor = CueColors.SurfaceMuted,
-        horizontalPadding = 14.dp,
-        verticalPadding = 14.dp
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.Cameraswitch,
-            contentDescription = "切换前后摄",
-            tint = CueColors.InkPrimary,
-            modifier = Modifier.size(20.dp)
-        )
-    }
-}
-
-@Composable
-private fun CameraShutterButton(
-    isRecording: Boolean,
-    onClick: () -> Unit
-) {
-    val innerSize by animateDpAsState(
-        targetValue = if (isRecording) 28.dp else 56.dp,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 350f),
-        label = "shutterInner"
-    )
-    val innerCorner by animateDpAsState(
-        targetValue = if (isRecording) 8.dp else 28.dp,
-        label = "shutterCorner"
-    )
-    val ringScale by animateFloatAsState(
-        targetValue = if (isRecording) 1.06f else 1f,
-        label = "shutterRing"
-    )
-
-    Box(
-        modifier = Modifier
-            .size((72 * ringScale).dp)
-            .clip(CircleShape)
-            .border(3.dp, CueColors.InkPrimary, CircleShape)
-            .semantics { contentDescription = "录制快门" }
-            .clickable { onClick() },
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            modifier = Modifier
-                .size(innerSize)
-                .clip(RoundedCornerShape(innerCorner))
-                .background(if (isRecording) CueColors.AccentCoral else CueColors.InkPrimary)
-        )
-    }
-}
-
-@Composable
-private fun CameraImportButton(onClick: () -> Unit) {
-    StudioPill(
-        onClick = onClick,
-        containerColor = CueColors.SurfaceMuted,
-        horizontalPadding = 14.dp,
-        verticalPadding = 14.dp
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.AddPhotoAlternate,
-            contentDescription = "导入视频",
-            tint = CueColors.InkPrimary,
-            modifier = Modifier.size(20.dp)
-        )
-    }
-}
-
-@Composable
-private fun CameraGoEditThumb(
-    latestThumb: String,
-    clipsCount: Int,
-    onGoEdit: () -> Unit
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.clickable { onGoEdit() }
-    ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .border(1.5.dp, CueColors.BorderHairline, RoundedCornerShape(12.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            VideoThumbnailBox(
-                thumbnailPath = latestThumb,
-                modifier = Modifier.fillMaxSize(),
-                cornerRadius = 12.dp
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(2.dp)
-                    .clip(CircleShape)
-                    .background(CueColors.InkPrimary)
-                    .padding(horizontal = 5.dp, vertical = 1.dp)
-            ) {
-                Text(
-                    text = "$clipsCount",
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = CueColors.OnInkPrimary
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-        Text("去剪辑", fontSize = 11.sp, color = CueColors.InkPrimary, fontWeight = FontWeight.Medium)
-    }
-}
-
-/** 取景教练开关在既有 cuelens_settings 中的键名（与 VLM 配置键互不影响，随「全部本地数据清除」一并清除）。 */
-private const val PREF_KEY_FRAMING_COACH = "framing_coach_enabled"
-
-private fun readCurrentDisplayRotation(context: Context): Int {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        context.display?.let { return it.rotation }
-    }
-    @Suppress("DEPRECATION")
-    val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-    @Suppress("DEPRECATION")
-    return wm?.defaultDisplay?.rotation ?: Surface.ROTATION_0
-}
-
-/**
- * 纯 Kotlin 水平仪倾斜角换算：兼容竖屏 (0°)、横屏右转 (90°)、倒置 (180°) 与横屏左转 (270°)。
- */
-internal fun computeHorizonAngleDeg(ax: Float, ay: Float, displayRotation: Int): Float {
-    val rad = when (displayRotation) {
-        Surface.ROTATION_90 -> atan2(-ay.toDouble(), ax.toDouble())
-        Surface.ROTATION_180 -> atan2(-ax.toDouble(), -ay.toDouble())
-        Surface.ROTATION_270 -> atan2(ay.toDouble(), -ax.toDouble())
-        else -> atan2(ax.toDouble(), ay.toDouble())
-    }
-    return Math.toDegrees(rad).toFloat()
-}
-
-private fun capturePreviewJpegBase64(previewView: PreviewView): String? {
-    val bmp = runCatching { previewView.bitmap }.getOrNull() ?: return null
-    return try {
-        val targetW = 384
-        val targetH = ((bmp.height.toFloat() / bmp.width.coerceAtLeast(1)) * targetW)
-            .toInt()
-            .coerceAtLeast(216)
-        val scaled = Bitmap.createScaledBitmap(bmp, targetW, targetH, true)
-        val baos = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 68, baos)
-        if (scaled !== bmp) scaled.recycle()
-        bmp.recycle()
-        Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-    } catch (_: Exception) {
-        runCatching { bmp.recycle() }
-        null
-    }
-}
-
-/** AI 配参建议卡状态：采样中 / 已就绪。 */

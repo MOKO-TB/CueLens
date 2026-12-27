@@ -8,13 +8,17 @@
 
 ---
 
-## 下载与版本基线
+## 当前源码 v0.23.0
 
-- **最新版本**：`v0.13.0`（前往 [Releases](https://github.com/MOKO-TB/CueLens/releases) 下载 `CueLens-v0.13.0-arm64-v8a.apk`）
-- **环境要求**：Android 8.0+（`minSdk 26` / `targetSdk 35` / `compileSdk 35`），安装包为 `arm64-v8a` 单架构
-- **单元测试**：**80 个 JVM 测试类，970 项全部通过**（0 失败 / 0 错误 / 0 跳过）
-- **本地存储**：Room 数据库 **v18**（9 张表，已接入 `CueDatabaseMigrations` 增量迁移框架与 `MIGRATION_17_18` 幂等列校验）
-- **安装包体积**：`CueLens-v0.13.0-arm64-v8a.apk`（`149,164,153` 字节 ≈ `142.25 MiB`，内含约 78MB 离线中文语音模型，SHA-256 `173DDD739EEFB0F08E1A72C30A1DECD715A18BC54923F5C1E4FABD0F29C3F1D4`）
+本仓库的 Android 源码为集成候选 **v0.23.0 / 32**。支持 Android 8.0 以上，编译与目标 SDK 均为 35。Room 架构版本 19，工程包格式 1。此更新不包含新安装包，历史安装包见 [Releases](https://github.com/MOKO-TB/CueLens/releases)。
+
+- **拍摄与补拍**　拍摄时提供现场质量提示。选中原话可回到素材位置，补拍后可只换画面并保留原声。
+- **剪辑与核对**　成片诊断可进入补充素材的隐私核对流程。相册筛选、导出进度及失败恢复界面已更新。
+- **首次体验**　支持从演示工程体验缺口定位、换画面和导出。创作足迹可生成匿名摘要。
+- **验证情况**　153 个 JVM 测试类共 1869 项通过，Debug 构建成功。[导出检查工具](tools/export_qa/README.md) 随仓库提供的 17 个用例、3 项守卫检查符合预期，另有 7 项依赖本地历史媒体。
+- **已知限制**　默认演示源导出的样本出现帧缺口与时长偏差。两份恒定 30 fps 对照样本通过时间检查，画面替换区间仍需人工回看。完整真机验证待补。
+
+[下一轮任务总表与独立任务卡](docs/next/README.md) · [首次演示导出修复](docs/next/N01.md) · [真机验收](docs/next/N06.md)
 
 ---
 
@@ -64,11 +68,21 @@
 
 ## 本地构建
 
+使用 JDK 21 和 Android SDK 35。首次构建需要下载依赖。在 Windows PowerShell 中运行下列命令。
+
+```powershell
+cd android
+.\gradlew.bat --max-workers=2 :app:testDebugUnitTest :app:assembleDebug
+```
+
+在 macOS 或 Linux 中运行下列命令。
+
 ```bash
 cd android
-./gradlew :app:testDebugUnitTest
-./gradlew :app:assembleDebug -PsingleArm64=true
+sh gradlew --max-workers=2 :app:testDebugUnitTest :app:assembleDebug
 ```
+
+默认包含 arm64-v8a 和 x86_64。仅需 arm64-v8a 时添加 `-PsingleArm64=true`。
 
 ---
 
@@ -77,9 +91,9 @@ cd android
 - **语言与界面**：Kotlin、Jetpack Compose、Material 3
 - **相机与媒体**：CameraX 1.4.0、Media3 (Transformer / ExoPlayer / Effect / Muxer) 1.4.1
 - **端侧推理与音频**：Sherpa-ONNX 2.0.4 (Paraformer-zh-small INT8)、自研轻量 ONNX 最小运行时、纯 Kotlin DSP 合成与能量分析
-- **存储与安全**：Room 2.6.1 (Schema v18 + 增量迁移)、Android Keystore AES-256-GCM
+- **存储与安全**：Room 2.6.1 (Schema v19 + 增量迁移)、Android Keystore AES-256-GCM
 
-## v0.13.0 新增亮点
+## 历史更新 v0.13.0
 
 - **拍中增强**：运镜手感教练 & 恒速走廊（陀螺仪 + 加速度估算回退）、光影黄金时段 & 站位雷达、社媒竖屏 UI 遮挡安全区虚线框、全屏数字场记板（毫秒时间码 + 合成拍手声 + 白闪同步）
 - **智能效率**：语音「一句话自动打标签」（景别/锁定/主题规则抽取）、同伴拍单离线分享卡（`CUELENS-PLAN-1:` 短码零联网互传）、存储体检（孤儿文件安全清理）与 30 天安全回收站

@@ -604,6 +604,92 @@ class VoiceCommandEngineTest {
     }
 
     // ------------------------------------------------------------------
+    // 四之二、任务卡 02：语音选镜读取统一引擎结果（与手机 / 平板 / 耳机 / 遥控 / 首页 / 收工检查同源）
+    // ------------------------------------------------------------------
+
+    @Test
+    fun targetResolverUsesUnifiedNextSlotAndMarksOptionalRetake() {
+        // 统一引擎给出的下一镜（缺口）：优先于旧标题匹配，并带上引擎依据。
+        val gap = VoiceCommandTargetResolver.resolveLockTarget(
+            slots = slots,
+            lockedSlotId = null,
+            liveDirectorMatchedTitle = null,
+            gapRadarSuggestedTitle = "现场口述",
+            unifiedNextSlotId = 12L,
+            unifiedNextIsOptionalRetake = false,
+            unifiedNextBasisLabel = "缺口推荐：分镜计划中还缺少这个目标"
+        )!!
+        assertEquals(12L, gap.slotId)
+        assertFalse(gap.willUnlock)
+        assertTrue(gap.basis.contains("缺口推荐"))
+
+        // 已锁定槽位优先：再说一次即解锁，不会被统一「下一镜」覆盖。
+        val locked = VoiceCommandTargetResolver.resolveLockTarget(
+            slots = slots,
+            lockedSlotId = 13L,
+            unifiedNextSlotId = 12L,
+            unifiedNextIsOptionalRetake = false
+        )!!
+        assertEquals(13L, locked.slotId)
+        assertTrue(locked.willUnlock)
+
+        // 无缺口：统一引擎指向可选补拍槽位，依据明确写「可选补拍」。
+        val optional = VoiceCommandTargetResolver.resolveLockTarget(
+            slots = slots,
+            lockedSlotId = null,
+            unifiedNextSlotId = 13L,
+            unifiedNextIsOptionalRetake = true,
+            unifiedNextBasisLabel = "无必需缺口，进入可选补拍"
+        )!!
+        assertEquals(13L, optional.slotId)
+        assertFalse(optional.willUnlock)
+        assertTrue("可选补拍依据：${optional.basis}", optional.basis.contains("可选补拍"))
+        // 只给标记不给文案时也会补上「可选补拍」说明。
+        val optionalNoLabel = VoiceCommandTargetResolver.resolveLockTarget(
+            slots = slots,
+            unifiedNextSlotId = 12L,
+            unifiedNextIsOptionalRetake = true
+        )!!
+        assertEquals(12L, optionalNoLabel.slotId)
+        assertTrue(optionalNoLabel.basis.contains("可选补拍"))
+
+        // 统一槽位 id 不在列表里（例如槽位刚被重建）→ 安全跳过并走旧口径。
+        val staleUnified = VoiceCommandTargetResolver.resolveLockTarget(
+            slots = slots,
+            unifiedNextSlotId = 999L,
+            gapRadarSuggestedTitle = "招牌特写"
+        )!!
+        assertEquals(12L, staleUnified.slotId)
+        assertTrue(staleUnified.basis.contains("缺口雷达"))
+    }
+
+    @Test
+    fun targetResolverUsesUnifiedCoveredFlagInsteadOfStaleCompletion() {
+        // 旧 isCompleted 过期：11 标为已完成但实际没有可用素材；12 标为未完成但已有可用素材（仅候选）。
+        // 统一 covered / confirmed 口径下，第一个「未覆盖」槽位是 11，而不是旧口径里的 12。
+        val unifiedOptions = listOf(
+            VoiceSlotOption(id = 11L, title = "门头环境远景", orderIndex = 0, isCompleted = false, covered = false, confirmed = false),
+            VoiceSlotOption(id = 12L, title = "招牌特写", orderIndex = 1, isCompleted = true, covered = true, confirmed = false),
+            VoiceSlotOption(id = 13L, title = "现场口述", orderIndex = 2, isCompleted = false, covered = false, confirmed = false)
+        )
+        val fallback = VoiceCommandTargetResolver.resolveLockTarget(slots = unifiedOptions)!!
+        assertEquals(11L, fallback.slotId)
+        assertFalse(fallback.willUnlock)
+        assertTrue(fallback.basis.contains("未完成"))
+
+        // 全部覆盖但都只是候选（confirmed=false）：没有可确认的进度，但兜底仍返回第一个槽位。
+        val allCandidate = unifiedOptions.map { it.copy(covered = true, confirmed = false, isCompleted = false) }
+        val allCovered = VoiceCommandTargetResolver.resolveLockTarget(
+            slots = allCandidate,
+            unifiedNextSlotId = 12L,
+            unifiedNextIsOptionalRetake = true,
+            unifiedNextBasisLabel = "无必需缺口，进入可选补拍"
+        )!!
+        assertEquals(12L, allCovered.slotId)
+        assertTrue(allCovered.basis.contains("可选补拍"))
+    }
+
+    // ------------------------------------------------------------------
     // 五、纯 Kotlin 端点切分器（合成信号）
     // ------------------------------------------------------------------
 

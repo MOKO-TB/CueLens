@@ -46,7 +46,12 @@ data class ProjectEntity(
      * 多机位自动对齐状态 JSON（[com.cuelens.app.multicam.MulticamCodec]）：基准机位、各机位偏移 / 置信度 / 手动微调、
      * 机位偏好与手动指定机位区间，空串表示尚未对齐。
      */
-    val multicamAlignJson: String = ""
+    val multicamAlignJson: String = "",
+    /**
+     * 跨片段事实一致性账本的用户裁决 JSON（[com.cuelens.app.factledger.FactLedgerCodec]）：
+     * 按内容派生稳定键记录「采信值 / 无法判断」，空串表示无任何跨片段裁决。
+     */
+    val factLedgerJson: String = ""
 )
 
 @Entity(
@@ -293,6 +298,32 @@ data class TimelineVersionEntity(
     val stanceRole: String = ""
 )
 
+/**
+ * R11 · 补充素材扫描结果的受保护单次写入（Room DAO 与 JVM SQLite 测试共用同一份 SQL）：
+ * 仅当目标素材仍属于该工程、源文件路径 / 裁剪 / 时长未变且现有脱敏框仍为期望值时更新两列，
+ * 不触碰 includeInEdit、时间线顺序、豁免、字幕、关联或其它字段；影响 0 行表示素材已变化，旧结果不得落库。
+ */
+object ClipSensitiveScanSql {
+    const val UPDATE_IF_UNCHANGED: String =
+        "UPDATE clips SET manualRedactRegionsJson = :regionsJson, sensitiveScanJson = :scanJson " +
+            "WHERE id = :clipId AND projectId = :projectId AND filePath = :filePath " +
+            "AND trimStartMs = :trimStartMs AND trimEndMs = :trimEndMs AND durationMs = :durationMs " +
+            "AND manualRedactRegionsJson = :expectedRegionsJson"
+
+    /** 把命名占位符按 DAO 参数顺序替换为 `?`（仅 JVM SQLite 测试使用；与 Room 执行同一份 SQL 文本）。 */
+    val UPDATE_IF_UNCHANGED_POSITIONAL: String
+        get() = UPDATE_IF_UNCHANGED
+            .replace(":regionsJson", "?")
+            .replace(":scanJson", "?")
+            .replace(":clipId", "?")
+            .replace(":projectId", "?")
+            .replace(":filePath", "?")
+            .replace(":trimStartMs", "?")
+            .replace(":trimEndMs", "?")
+            .replace(":durationMs", "?")
+            .replace(":expectedRegionsJson", "?")
+}
+
 @Dao
 interface CueDao {
     @Query("SELECT * FROM projects ORDER BY updatedAt DESC")
@@ -349,6 +380,43 @@ interface CueDao {
     @Query("SELECT * FROM clips WHERE id = :clipId")
     suspend fun getClip(clipId: Long): ClipEntity?
 
+    /** 同一项目内按文件路径查重（任务卡 01：防止重复 Finalize 回调 / 连续点按后重复入库）。 */
+    @Query("SELECT id FROM clips WHERE projectId = :projectId AND filePath = :filePath ORDER BY id ASC LIMIT 1")
+    suspend fun findClipIdByFilePath(projectId: Long, filePath: String): Long?
+
+    /**
+     * 任务卡 01：后台分析按列更新，并同时校验素材归属项目。
+     * 只改波形 / 视觉标签列，不会回写用户可编辑的场记、字幕、裁剪等字段；素材已删除或不属于该项目时影响 0 行。
+     */
+    @Query("UPDATE clips SET waveformJson = :waveformJson WHERE id = :clipId AND projectId = :projectId")
+    suspend fun updateClipWaveformIfOwned(projectId: Long, clipId: Long, waveformJson: String): Int
+
+    @Query("UPDATE clips SET visualTags = :tagsCsv, visualEmbedding = :embeddingCsv WHERE id = :clipId AND projectId = :projectId")
+    suspend fun updateClipVisualSemanticsIfOwned(projectId: Long, clipId: Long, tagsCsv: String, embeddingCsv: String): Int
+
+    /**
+     * R11：受保护的扫描结果写入（只改脱敏框与扫描记录两列；素材归属 / 换源 / 裁剪 / 时长 / 现有脱敏框
+     * 任一变化时影响 0 行）。SQL 见 [ClipSensitiveScanSql.UPDATE_IF_UNCHANGED]。
+     */
+    @Query(ClipSensitiveScanSql.UPDATE_IF_UNCHANGED)
+    suspend fun updateClipSensitiveScanIfUnchanged(
+        regionsJson: String,
+        scanJson: String,
+        clipId: Long,
+        projectId: Long,
+        filePath: String,
+        trimStartMs: Long,
+        trimEndMs: Long,
+        durationMs: Long,
+        expectedRegionsJson: String
+    ): Int
+
+    @Query("UPDATE clips SET waveformJson = :waveformJson WHERE id = :clipId")
+    suspend fun updateClipWaveformById(clipId: Long, waveformJson: String): Int
+
+    @Query("UPDATE clips SET visualTags = :tagsCsv, visualEmbedding = :embeddingCsv WHERE id = :clipId")
+    suspend fun updateClipVisualSemanticsById(clipId: Long, tagsCsv: String, embeddingCsv: String): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertClip(clip: ClipEntity): Long
 
@@ -357,6 +425,9 @@ interface CueDao {
 
     @Update
     suspend fun updateClips(clips: List<ClipEntity>)
+
+    @Query("UPDATE clips SET timelineOrder = :order, includeInEdit = :included WHERE projectId = :projectId AND id = :clipId")
+    suspend fun updateReshootPosition(projectId: Long, clipId: Long, order: Int, included: Boolean)
 
     @Query("DELETE FROM clips WHERE id = :clipId")
     suspend fun deleteClip(clipId: Long)
@@ -372,6 +443,13 @@ interface CueDao {
 
     @Query("DELETE FROM fact_checks WHERE projectId = :projectId")
     suspend fun clearFactChecks(projectId: Long)
+
+    /**
+     * 任务卡 06：只删除本项目中用户明确选择「删掉无法支撑的断言」的**待核对**事实行（verified = 0）。
+     * 已核对事实与其它项目的行不受影响；不新增表 / 列，不触碰任何媒体文件。
+     */
+    @Query("DELETE FROM fact_checks WHERE projectId = :projectId AND verified = 0 AND id IN (:factIds)")
+    suspend fun deleteUnverifiedFactChecks(projectId: Long, factIds: List<Long>): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertFactChecks(facts: List<FactCheckEntity>)
@@ -433,6 +511,9 @@ interface CueDao {
     @Query("SELECT * FROM subtitle_cues WHERE projectId = :projectId ORDER BY clipId ASC, startMs ASC")
     suspend fun getSubtitleCues(projectId: Long): List<SubtitleCueEntity>
 
+    @Query("SELECT * FROM subtitle_cues WHERE clipId = :clipId ORDER BY startMs ASC")
+    suspend fun getSubtitleCuesForClip(clipId: Long): List<SubtitleCueEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSubtitleCues(cues: List<SubtitleCueEntity>)
 
@@ -447,6 +528,9 @@ interface CueDao {
 
     @Query("DELETE FROM subtitle_cues WHERE clipId = :clipId")
     suspend fun clearSubtitleCuesForClip(clipId: Long)
+
+    @Query("DELETE FROM subtitle_cues WHERE projectId = :projectId AND clipId = :clipId")
+    suspend fun clearSubtitleCuesForClipInProject(projectId: Long, clipId: Long)
 
     @Query("SELECT * FROM timeline_versions WHERE projectId = :projectId ORDER BY createdAt DESC")
     fun observeTimelineVersions(projectId: Long): Flow<List<TimelineVersionEntity>>
@@ -479,8 +563,9 @@ interface CueDao {
         SubtitleCueEntity::class,
         TimelineVersionEntity::class
     ],
-    version = 18,
-    exportSchema = false
+    version = 19,
+    // v0.17.1（任务卡 11）：导出 v19 schema 到 android/app/schemas/，作为兼容基线与后续迁移测试依据（运行时无影响）。
+    exportSchema = true
 )
 abstract class CueDatabase : RoomDatabase() {
     abstract fun cueDao(): CueDao

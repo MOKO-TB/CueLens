@@ -13,8 +13,10 @@ android {
         applicationId = "com.cuelens.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "0.13.0"
+        // R 系列集成候选（R11–R15 + R17 + R18 + R19 widget 优化，基于 9b71b657 = v0.22.1 / 31）统一升版为 32 / 0.23.0；
+        // 与 P08-r2 候选（0.22.1 / 31）、比赛冻结版 S06 r2（0.21.1 / 29）及 S08 材料分离，Room 仍 v19、工程包仍 FORMAT_VERSION = 1。
+        versionCode = 32
+        versionName = "0.23.0"
         ndk {
             val singleArm64 = (project.findProperty("singleArm64") as? String)?.toBoolean() == true
             abiFilters += if (singleArm64) listOf("arm64-v8a") else listOf("arm64-v8a", "x86_64")
@@ -47,6 +49,11 @@ android {
     androidResources {
         noCompress += listOf("onnx", "txt")
     }
+}
+
+// Room 导出 schema JSON（android/app/schemas/），作为 v19 兼容基线与后续迁移测试依据；不新增任何依赖。
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
@@ -90,4 +97,6 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    // 仅 JVM 单测使用（本地离线缓存已有，不进入 APK、不引入联网运行时依赖）：用于验证事务失败时的真实 SQLite 回滚。
+    testImplementation("org.xerial:sqlite-jdbc:3.41.2.2")
 }

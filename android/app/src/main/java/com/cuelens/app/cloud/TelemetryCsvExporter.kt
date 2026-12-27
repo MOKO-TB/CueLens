@@ -12,7 +12,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 端云协同量化实验数据 CSV 导出器（用于端云性能与流量基准对比）。
+ * 端云协同量化实验数据 CSV 导出器（用于初赛计划书与答辩基准对比表）。
  */
 object TelemetryCsvExporter {
 

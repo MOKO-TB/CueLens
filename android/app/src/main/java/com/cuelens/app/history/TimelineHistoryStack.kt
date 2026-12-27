@@ -91,6 +91,12 @@ class TimelineHistoryStack<T>(
         cursor = -1
     }
 
+    /** 任务卡 04：当前游标下仍生效的步骤（按记录顺序；撤销后不含被撤销步骤）。 */
+    fun appliedEntries(): List<HistoryEntry<T>> = items.take((cursor + 1).coerceAtLeast(0))
+
+    /** 任务卡 04：当前游标下已撤销 / 可重做的步骤（按记录顺序）。 */
+    fun undoneEntries(): List<HistoryEntry<T>> = items.drop(cursor + 1)
+
     fun summaries(): List<HistorySummaryItem> {
         return items.mapIndexed { idx, entry ->
             HistorySummaryItem(

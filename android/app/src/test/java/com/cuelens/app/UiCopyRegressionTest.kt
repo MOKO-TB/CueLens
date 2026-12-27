@@ -107,6 +107,59 @@ class UiCopyRegressionTest {
     }
 
     @Test
+    fun `preview hud chips wrap inside bounded width instead of covering sequence toggle`() {
+        // 回归：画幅 + LUT + 人脸豁免 + 脱敏 + 序号同时出现时，右上角标识行会向左溢出盖住「单段 / 整片」切换；
+        // 现改为按播放器宽度折行的 FlowRow，并限制最大宽度。
+        val src = source("ui/components/VideoClipPreviewPlayer.kt")
+        assertTrue(src.contains("@kotlin.OptIn(ExperimentalLayoutApi::class)"))
+        assertTrue(src.contains(".widthIn(max = maxWidth * 0.56f)"))
+        val chips = src.substringAfter("// 监视器右上角").substringBefore("// AI 声明角标")
+        assertTrue(chips.contains("FlowRow("))
+        assertTrue(chips.contains("verticalArrangement = Arrangement.spacedBy(4.dp)"))
+        assertTrue(chips.substringBefore("if (aspectRatio").contains("FlowRow("))
+    }
+
+    @Test
+    fun `export success separates gallery entry from app private working copy`() {
+        // 回归：导出成功后 outputPath 是应用私有目录里的工作副本，不能只展示该路径却宣称已保存至系统相册。
+        val src = source("ui/screens/EditStudioExportAndStyle.kt")
+        val success = src.substringAfter("is ExportStatus.Success ->").substringBefore("is ExportStatus.Failed ->")
+        assertTrue(success.contains("已导出并保存至系统相册（Movies/CueLens）"))
+        assertTrue(success.contains("相册条目："))
+        assertTrue(success.contains("本地工作副本："))
+        assertFalse(success.contains("已导出并直接保存至系统相册"))
+    }
+
+    @Test
+    fun `offline transcription ready pill uses correct copy`() {
+        val src = source("ui/screens/EditStudioExportAndStyle.kt")
+        assertTrue(src.contains("离线听写就绪"))
+        assertFalse(src.contains("离线听力就绪"))
+    }
+
+    @Test
+    fun `pre publish entry label fits one line on narrow phones`() {
+        // 回归：原「发布前合规总检 · 事实 / AI 声明 / 脱敏 / 字幕 / 版权一键体检」在 411dp 宽手机单行按钮里被截成「版权一」，
+        // 逐字缩短后仍截断，最终改为不依赖枚举分项、能完整显示在单行内的短标签。
+        val src = source("ui/screens/EditStudioExportAndStyle.kt")
+        // 任务卡 08：原意检查并入发布前检查后不再硬编码分项数量（避免每加一项就改文案）；保持单行可完整显示。
+        assertTrue(src.contains("发布前合规总检（逐项体检与去处理）"))
+        assertFalse(src.contains("版权一键体检"))
+        assertFalse(src.contains("发布前合规总检（事实 / AI 声明 / 脱敏 / 字幕 / 版权）"))
+    }
+
+    @Test
+    fun `phone and tablet expose ledger style and publishing actions`() {
+        for (layout in listOf("Phone", "Tablet")) {
+            val workspace = source("ui/screens/EditStudio${layout}Workspace.kt")
+            for (action in listOf("showFactLedger", "showReferenceStyleDialog", "showReleasePack", "showPrePublishCheck")) {
+                assertTrue("$layout missing $action", workspace.contains("session.$action = true"))
+            }
+            assertTrue(workspace.contains("crossPendingCount = derived.factLedger.pendingIssueCount"))
+        }
+    }
+
+    @Test
     fun `studio pill prevents icon text overlap and ui uses minimalist line icons instead of emojis`() {
         val studioComp = source("ui/components/StudioComponents.kt")
         val pillFn = studioComp.substringAfter("fun StudioPill(").substringBefore("data class StudioNavItem")

@@ -1,5 +1,10 @@
 package com.cuelens.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.media.MediaPlayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,6 +28,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.FactCheck
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.Close
@@ -37,17 +43,20 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -55,12 +64,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.cuelens.app.compare.CreatorDecisionLogic
+import com.cuelens.app.compare.CreatorDecisionSummary
 import com.cuelens.app.compare.VersionCompareLogic
+import com.cuelens.app.journey.CreatorJourneyInput
 import com.cuelens.app.data.MotionOverlayEntity
 import com.cuelens.app.data.SfxEventEntity
 import com.cuelens.app.data.TimelineVersionEntity
+import com.cuelens.app.meaning.MeaningCheckReport
 import com.cuelens.app.model.ManualRedactionRegion
 import com.cuelens.app.model.SubtitleStylePreset
+import com.cuelens.app.replace.ResolvedPictureReplacement
 import com.cuelens.app.ui.components.StudioCard
 import com.cuelens.app.ui.components.StudioPill
 import com.cuelens.app.ui.components.VideoClipPreviewPlayer
@@ -68,6 +82,8 @@ import com.cuelens.app.ui.theme.CueColors
 import com.cuelens.app.ui.theme.CueDimens
 import com.cuelens.app.ui.theme.CueStatus
 import com.cuelens.app.ui.theme.CueTypography
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -107,7 +123,14 @@ fun VersionCompareDialog(
     canRollbackVersionSwitch: Boolean,
     onSwitchVersion: (TimelineVersionEntity) -> Unit,
     onRollbackVersionSwitch: () -> Unit,
-    onDismiss: () -> Unit
+    /** 任务卡 08：原意检查入口（与发布前检查共用同一份只读报告；切换版本后可回来看改意提示）。 */
+    meaningReport: MeaningCheckReport = MeaningCheckReport.EMPTY,
+    onOpenMeaningCheck: () -> Unit = {},
+    /** P06：当前编辑中生效 / 失效的换画面关联（只读；已保存版本快照不保存换画面）。 */
+    currentPictureReplacements: List<ResolvedPictureReplacement> = emptyList(),
+    onDismiss: () -> Unit,
+    /** R17：创作过程与成果展示（只读输入；由剪辑台从当前工程真实数据构建，为 null 时不显示入口）。 */
+    journeyInput: CreatorJourneyInput? = null
 ) {
     val initialPair = remember { VersionCompareLogic.pickDefaultComparePair(options, activeVersionName) }
     if (initialPair == null || options.size < 2) {
@@ -162,11 +185,70 @@ fun VersionCompareDialog(
 
     var appliedName by remember { mutableStateOf<String?>(null) }
     var rollbackNote by remember { mutableStateOf<String?>(null) }
+    // R17：创作过程与成果展示（只读弹窗；定位时按当前工程时间线换算到当前侧 / 主控侧并跳到该成片位置）
+    var showJourney by remember { mutableStateOf(false) }
 
     // 进度以有声侧时间轴为准；B 侧没有可播放片段时退回 A 侧，避免统一控制条失效
     val masterIsB = audioOwner == CompareAudioOwner.B && totalB > 0L
     val masterTotal = (if (masterIsB) totalB else totalA).coerceAtLeast(0L)
     val masterPos = (scrubMs ?: (if (masterIsB) posB else posA)).coerceIn(0L, masterTotal)
+
+    // P06 · 创作者决定：素材来源只从当前工程可查到的片段读取；已保存版本快照不保存换画面 / 逐句字幕 / 操作来源。
+    val context = LocalContext.current
+    val replayScope = rememberCoroutineScope()
+    val clipSources = remember(options) {
+        val map = LinkedHashMap<Long, CreatorDecisionLogic.ClipSource>()
+        options.forEach { opt ->
+            opt.previewClips.forEach { c ->
+                if (c.id !in map) {
+                    val path = c.filePath.trim()
+                    map[c.id] = CreatorDecisionLogic.ClipSource(
+                        clipId = c.id,
+                        sourceKey = path,
+                        filePath = path,
+                        durationMs = c.durationMs,
+                        fileExists = path.isNotEmpty() && File(path).exists()
+                    )
+                }
+            }
+        }
+        map
+    }
+    val currentPictureEvidence = remember(currentPictureReplacements) {
+        CreatorDecisionLogic.pictureEvidenceFrom(currentPictureReplacements)
+    }
+    val creatorReport = remember(optionA, optionB, clipSources, currentPictureEvidence) {
+        CreatorDecisionLogic.compare(
+            left = CreatorDecisionLogic.decisionSideOf(optionA, currentPictureEvidence),
+            right = CreatorDecisionLogic.decisionSideOf(optionB, currentPictureEvidence),
+            sources = clipSources
+        )
+    }
+    val sensitiveTokens = remember(clipSources) {
+        CreatorDecisionSummary.sensitiveTokensFrom(clipSources.values)
+    }
+
+    var selectedDecisionKey by remember { mutableStateOf<String?>(null) }
+    var decisionExportText by remember { mutableStateOf<String?>(null) }
+    var decisionExportCopied by remember { mutableStateOf(false) }
+    var replayStatus by remember { mutableStateOf("") }
+    var replayingDecisionKey by remember { mutableStateOf<String?>(null) }
+    var savedJumpIsB by remember { mutableStateOf(false) }
+    var savedJumpPosMs by remember { mutableStateOf<Long?>(null) }
+    val replayPlayerRef = remember { mutableStateOf<MediaPlayer?>(null) }
+    val selectedDecision = creatorReport.items.firstOrNull { it.traceKey == selectedDecisionKey }
+
+    fun stopReplay(resetStatus: Boolean = true) {
+        val p = replayPlayerRef.value
+        replayPlayerRef.value = null
+        replayingDecisionKey = null
+        runCatching { p?.stop() }
+        runCatching { p?.release() }
+        if (resetStatus) replayStatus = ""
+    }
+    DisposableEffect(Unit) {
+        onDispose { stopReplay(false) }
+    }
 
     fun resetTransport() {
         transportPlaying = false
@@ -200,11 +282,6 @@ fun VersionCompareDialog(
         posB = bMs
     }
 
-    // 切换任一侧的对比版本后：暂停并回到起点（两侧同步）
-    LaunchedEffect(sideAId, sideBId) {
-        resetTransport()
-    }
-
     val diff = remember(optionA, optionB) {
         VersionCompareLogic.diff(optionA.summary, optionB.summary, optionA.snapshots, optionB.snapshots)
     }
@@ -221,9 +298,148 @@ fun VersionCompareDialog(
         sideBId = id
     }
 
+    fun seekGlobalFromSide(side: String, globalMs: Long) {
+        val aTotal = totalA.coerceAtLeast(0L)
+        val bTotal = totalB.coerceAtLeast(0L)
+        val target = if (masterIsB) {
+            if (side == "B") globalMs
+            else if (aTotal > 0L && bTotal > 0L) VersionCompareLogic.mapGlobalTime(globalMs, aTotal, bTotal)
+            else null
+        } else {
+            if (side == "A") globalMs
+            else if (aTotal > 0L && bTotal > 0L) VersionCompareLogic.mapGlobalTime(globalMs, bTotal, aTotal)
+            else null
+        }
+        if (target != null) issueSeek(target)
+    }
+
+    fun startReplay(item: CreatorDecisionLogic.DecisionItem) {
+        stopReplay()
+        val clip = item.replayClipId?.let { clipSources[it] }
+        if (!item.replayable || clip == null || clip.filePath.isBlank() || !File(clip.filePath).exists()) {
+            replayStatus = when {
+                item.unrestorable -> "旧素材记录缺失，无法还原与回听；可查看差异或返回"
+                item.mediaMissing -> "旧媒体缺失，无法回听；可查看差异或返回"
+                else -> "没有可回听的源素材；可查看差异或返回"
+            }
+            return
+        }
+        val focus = item.focusSourceMs ?: item.sourceStartMs ?: 0L
+        val dur = clip.durationMs.coerceAtLeast(0L)
+        val start = (focus - 3_000L).coerceAtLeast(0L)
+        val end = if (dur > 0L) (focus + 3_000L).coerceAtMost(dur) else focus + 3_000L
+        if (end <= start) {
+            replayStatus = "该差异没有可回听的源区间；可查看差异或返回"
+            return
+        }
+        runCatching {
+            val mp = MediaPlayer()
+            mp.setDataSource(clip.filePath)
+            mp.prepare()
+            mp.seekTo(start.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+            mp.start()
+            replayPlayerRef.value = mp
+            replayingDecisionKey = item.traceKey
+            replayStatus = "正在回听源 ${CreatorDecisionLogic.fmtMs(start)}–${CreatorDecisionLogic.fmtMs(end)}（前后 3 秒）"
+            mp.setOnCompletionListener {
+                if (replayPlayerRef.value === mp) {
+                    replayPlayerRef.value = null
+                    replayingDecisionKey = null
+                    replayStatus = "回听结束；点「返回」回到原位置"
+                }
+            }
+            mp.setOnErrorListener { _, _, _ ->
+                if (replayPlayerRef.value === mp) {
+                    replayPlayerRef.value = null
+                    replayingDecisionKey = null
+                    replayStatus = "回听失败：旧媒体无法解码"
+                }
+                true
+            }
+            replayScope.launch {
+                delay((end - start).coerceAtLeast(300L))
+                if (replayPlayerRef.value === mp) {
+                    stopReplay(false)
+                    replayStatus = "回听结束；点「返回」回到原位置"
+                }
+            }
+        }.onFailure {
+            stopReplay(false)
+            replayStatus = "回听失败：无法读取旧媒体"
+        }
+    }
+
+    fun selectDecision(item: CreatorDecisionLogic.DecisionItem) {
+        if (selectedDecisionKey == null) {
+            savedJumpIsB = masterIsB
+            savedJumpPosMs = masterPos
+        }
+        stopReplay()
+        selectedDecisionKey = item.traceKey
+        // 只在可回听（素材存在且文件存在）时按可播放片段累计的全局时间定位；缺失旧媒体不跳位置。
+        if (item.replayable) {
+            item.globalStartMs?.let { seekGlobalFromSide(item.primarySide, it) }
+        }
+        startReplay(item)
+    }
+
+    fun backFromDecision() {
+        stopReplay()
+        selectedDecisionKey = null
+        replayStatus = ""
+        val restore = savedJumpPosMs
+        val restoreIsB = savedJumpIsB
+        savedJumpPosMs = null
+        if (restore != null) {
+            val aTotal = totalA.coerceAtLeast(0L)
+            val bTotal = totalB.coerceAtLeast(0L)
+            val target = when {
+                restoreIsB == masterIsB -> restore
+                masterIsB -> VersionCompareLogic.mapGlobalTime(restore, aTotal, bTotal)
+                else -> VersionCompareLogic.mapGlobalTime(restore, bTotal, aTotal)
+            }
+            issueSeek(target)
+        }
+    }
+
+    fun clearDecisionState() {
+        stopReplay()
+        selectedDecisionKey = null
+        replayStatus = ""
+        savedJumpPosMs = null
+        decisionExportText = null
+        decisionExportCopied = false
+    }
+
+    fun copyDecisionExport() {
+        val text = decisionExportText ?: return
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("CueLens 版本差异脱敏摘要", text))
+        decisionExportCopied = true
+    }
+
+    fun shareDecisionExport() {
+        val text = decisionExportText ?: return
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "CueLens 版本差异脱敏摘要")
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            context.startActivity(Intent.createChooser(intent, "分享版本差异脱敏摘要"))
+        }
+    }
+
+    // 切换任一侧的对比版本后：暂停、回到起点并清空回听 / 导出 / 选中状态（两侧同步）
+    LaunchedEffect(sideAId, sideBId) {
+        clearDecisionState()
+        resetTransport()
+    }
+
     fun applyVersion(option: VersionCompareLogic.VersionCompareOption) {
         val entity = option.entity ?: return
         if (!canApplyVersion) return
+        clearDecisionState()
         onSwitchVersion(entity)
         appliedName = option.name
         rollbackNote = null
@@ -311,6 +527,46 @@ fun VersionCompareDialog(
         )
     }
 
+    // P06：点击差异后的回听条（「返回」停止回听并回到原位置）
+    val replayBar: @Composable () -> Unit = {
+        val item = selectedDecision
+        if (item != null) {
+            CreatorReplayBar(
+                item = item,
+                playing = replayingDecisionKey == item.traceKey,
+                statusText = replayStatus,
+                onReplay = { startReplay(item) },
+                onStopReplay = {
+                    stopReplay()
+                    replayStatus = "已停止回听；点「返回」回到原位置"
+                },
+                onBack = { backFromDecision() }
+            )
+        }
+    }
+
+    // P06：创作者决定清单（导出摘要只在用户点按「导出脱敏摘要」时生成）
+    val creatorPanel: @Composable (Dp) -> Unit = { listMaxHeight ->
+        CreatorDecisionPanel(
+            report = creatorReport,
+            selectedTraceKey = selectedDecisionKey,
+            onSelect = { item -> selectDecision(item) },
+            exportText = decisionExportText,
+            exportCopied = decisionExportCopied,
+            onExport = {
+                decisionExportText = CreatorDecisionSummary.format(creatorReport, sensitiveTokens)
+                decisionExportCopied = false
+            },
+            onDismissExport = {
+                decisionExportText = null
+                decisionExportCopied = false
+            },
+            onCopyExport = { copyDecisionExport() },
+            onShareExport = { shareDecisionExport() },
+            listMaxHeight = listMaxHeight
+        )
+    }
+
     val rollbackBanner: @Composable () -> Unit = {
         if (canRollbackVersionSwitch || rollbackNote != null) {
             Row(
@@ -343,6 +599,7 @@ fun VersionCompareDialog(
                 if (canRollbackVersionSwitch) {
                     StudioPill(
                         onClick = {
+                            clearDecisionState()
                             onRollbackVersionSwitch()
                             appliedName = null
                             rollbackNote = "已回滚到切换版本前的时间线状态"
@@ -419,6 +676,20 @@ fun VersionCompareDialog(
 
                 rollbackBanner()
 
+                // 任务卡 08：入口放在版本对照 —— 切换 / 应用版本后可直接检查「剪完是否改变本意」。
+                CompareMeaningEntryCard(
+                    report = meaningReport,
+                    onOpenMeaningCheck = onOpenMeaningCheck
+                )
+
+                // R17：从版本对比页进入「创作过程与成果展示」（只读汇总；与创作者决定面板并存）
+                if (journeyInput != null) {
+                    CreatorJourneyEntryCard(
+                        onOpen = { showJourney = true },
+                        hint = "沿一条真实原句回看创作意图、拍摄、选材、补拍、保留原声、用户决策与最终结果；只读汇总，不替代 A/B 对比。"
+                    )
+                }
+
                 if (isTablet) {
                     // 平板：左右并排
                     Row(
@@ -439,10 +710,21 @@ fun VersionCompareDialog(
                         ) { paneB(Modifier.fillMaxWidth()) }
                     }
                     transport()
-                    VersionDiffPanel(diff = diff, maxHeight = 150.dp)
+                    replayBar()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 250.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        creatorPanel(110.dp)
+                        VersionDiffPanel(diff = diff, maxHeight = 150.dp)
+                    }
                 } else {
                     // 手机：统一控制条置顶 + 上下并排（A 在上、B 在下），整体可滚动
                     transport()
+                    replayBar()
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -452,9 +734,100 @@ fun VersionCompareDialog(
                     ) {
                         paneA(Modifier.fillMaxWidth())
                         paneB(Modifier.fillMaxWidth())
+                        creatorPanel(220.dp)
                         VersionDiffPanel(diff = diff, maxHeight = 190.dp)
                     }
                 }
+            }
+        }
+    }
+
+    // R17：创作过程与成果展示（只读；附带当前 A/B 两版的创作者决定记录；定位按当前工程时间线跳到成片位置）
+    val journeyForDialog = remember(journeyInput, creatorReport) {
+        journeyInput?.copy(decisionReport = creatorReport)
+    }
+    if (showJourney && journeyForDialog != null) {
+        CreatorJourneyDialog(
+            input = journeyForDialog,
+            onLocate = { locator ->
+                stopReplay()
+                val side = when {
+                    optionA.isCurrent -> "A"
+                    optionB.isCurrent -> "B"
+                    else -> if (masterIsB) "B" else "A"
+                }
+                seekGlobalFromSide(side, locator.globalStartMs ?: 0L)
+                transportPlaying = false
+                showJourney = false
+                true
+            },
+            onDismiss = { showJourney = false }
+        )
+    }
+}
+
+@Composable
+private fun CompareMeaningEntryCard(
+    report: MeaningCheckReport,
+    onOpenMeaningCheck: () -> Unit
+) {
+    val summary = when {
+        report.evaluatedUtteranceCount == 0 -> "暂无可核对的口述 / 字幕原句"
+        report.highRiskCount > 0 -> "发现 ${report.highRiskCount} 处高风险、${report.mediumRiskCount} 处中风险疑似改意"
+        report.mediumRiskCount > 0 -> "发现 ${report.mediumRiskCount} 处中风险疑似改意"
+        report.hasAnyFinding -> "${report.lowRiskCount + report.infoCount} 条低风险 / 仅提示待核对"
+        else -> "未发现否定 / 转折 / 范围 / 数值单位方面的疑似改意"
+    }
+    StudioCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 16.dp,
+        contentPadding = 10.dp,
+        containerColor = if (report.hasRisk) CueStatus.WARNING.container else CueColors.SurfaceSubtle,
+        borderColor = if (report.hasRisk) CueStatus.WARNING.border else CueColors.BorderHairline
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.FactCheck,
+                contentDescription = null,
+                tint = if (report.hasRisk) CueStatus.WARNING.accent else CueColors.AccentBlue,
+                modifier = Modifier.size(15.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "剪完后检查是否改变了本意 · 原意检查",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = CueColors.InkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "$summary（只做规则提示，不判断真伪、不自动改写成片）",
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp,
+                    color = CueColors.InkSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            StudioPill(
+                onClick = onOpenMeaningCheck,
+                containerColor = if (report.hasRisk) CueColors.CardSurface else CueColors.AccentBlueSoft,
+                borderColor = if (report.hasRisk) CueStatus.WARNING.border else CueColors.AccentBlue.copy(alpha = 0.35f),
+                horizontalPadding = 10.dp,
+                verticalPadding = 5.dp,
+                minTouchTarget = true
+            ) {
+                Text(
+                    text = "原意检查",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (report.hasRisk) CueColors.InkPrimary else CueColors.AccentBlue,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }

@@ -1,0 +1,172 @@
+{
+  "schema_version": 1,
+  "case_id": "syn_vshift",
+  "title": "负例·故意画面错移：补充片窗口后移 0.5 s（实际 3.5–5.5 s，期望 3.0–5.0 s）",
+  "input_id": "vshift",
+  "media": "tools/export_qa/fixtures/vshift.mp4",
+  "build": {
+    "version": "synthetic-fixture",
+    "commit": null,
+    "apk_sha256": null,
+    "media_origin": "synthetic_fixture_ffmpeg",
+    "note": "由 tools/export_qa/make_fixtures.py 用 ffmpeg 9.0.2 程序生成的脱敏合成样例（纯色/单频测试音/棋盘格遮罩/扫掠条时间码），不是 CueLens APK 导出；仅用于工具自测与校准，不可用于对真人片宣称通过。"
+  },
+  "constructed": true,
+  "content_kind": "synthetic_marked",
+  "privacy": {
+    "display_path": "media/syn_vshift.mp4"
+  },
+  "expected": {
+    "duration_s": 10.0,
+    "width": 640,
+    "height": 360,
+    "aspect": "16:9",
+    "audio_required": true,
+    "video_required": true,
+    "frame_timing": "cfr_required",
+    "allow_frame_gaps": false,
+    "main_color": [
+      22,
+      48,
+      110
+    ]
+  },
+  "speed": 1.0,
+  "trim": {
+    "source_start_s": 0.0,
+    "source_end_s": 10.0
+  },
+  "test_tone": {
+    "beep_hz": 2000.0,
+    "beep_source_times_s": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ],
+    "beep_duration_ms": 70,
+    "expected_audio_offset_ms": 0.0,
+    "audio_offset_reference_threshold_ms": 80.0,
+    "supplement_tones": [
+      {
+        "event_id": "ev_wide",
+        "clip": "supp_wide",
+        "freq_hz": 1000.0,
+        "source_amp": 0.04375
+      }
+    ]
+  },
+  "events": [
+    {
+      "id": "ev_wide",
+      "kind": "picture_replacement",
+      "clip": "supp_wide",
+      "fit": "FIT",
+      "source_window_s": [
+        3.0,
+        5.0
+      ],
+      "expected_output_window_s": [
+        3.0,
+        5.0
+      ],
+      "speed": 1.0,
+      "supplement_source_start_s": 0.0,
+      "color": [
+        255,
+        122,
+        0
+      ]
+    }
+  ],
+  "mask_regions": [
+    {
+      "id": "mainmask",
+      "clip": "main",
+      "l": 0.75,
+      "t": 0.7,
+      "r": 0.95,
+      "b": 0.85,
+      "mode": "MOSAIC",
+      "check": "presence_synthetic",
+      "absence_check": true,
+      "note": "DB 项目 3 片段 30 的 manualRedactRegionsJson: l=0.75,t=0.70,r=0.95,b=0.85"
+    },
+    {
+      "id": "suppmask",
+      "clip": "supp_wide",
+      "l": 0.05,
+      "t": 0.05,
+      "r": 0.28,
+      "b": 0.25,
+      "mode": "MOSAIC",
+      "check": "presence_synthetic",
+      "absence_check": true,
+      "note": "DB 项目 3 片段 31 的 manualRedactRegionsJson: l=0.05,t=0.05,r=0.28,b=0.25"
+    }
+  ],
+  "reference": {
+    "audio_path": "tools/export_qa/fixtures/main_base_audio_reference.wav",
+    "correlation_windows_output_s": [
+      [
+        0.5,
+        2.3
+      ],
+      [
+        3.05,
+        4.95
+      ],
+      [
+        5.5,
+        7.5
+      ]
+    ],
+    "continuity_windows_output_s": [
+      [
+        0.5,
+        2.3
+      ],
+      [
+        3.05,
+        4.95
+      ],
+      [
+        5.5,
+        7.5
+      ]
+    ],
+    "min_correlation": 0.5
+  },
+  "tolerances": {
+    "video_boundary_frames": 1.0,
+    "duration_tolerance_ms": 80.0,
+    "tail_diff_tolerance_ms": 80.0,
+    "designed_tail_audio": false,
+    "audio_offset_reference_threshold_ms": 80.0,
+    "audio_offset_drift_frames": 1.0,
+    "audio_rms_gain_db": 3.0,
+    "correlation_max_lag_ms": 250.0,
+    "min_correlation": 0.5,
+    "vfr_irregular_fraction": 0.05,
+    "frame_gap_factor": 1.5,
+    "leak_supp_ratio": 0.1,
+    "leak_ref_ratio": 2.0,
+    "leak_abs_floor": 0.002,
+    "color_tolerance": 60.0,
+    "mask_min_gray_frac": 0.45,
+    "mask_min_edge": 25.0,
+    "mask_absence_max_gray_frac": 0.25,
+    "mask_absence_max_edge": 20.0,
+    "timecode_max_abs_residual_ms": 50.0
+  },
+  "expected_verdict": "FAIL",
+  "expected_codes": [
+    "VIDEO_BOUNDARY"
+  ],
+  "notes": "画面整体后移 0.5 s（15 帧），音频未动；应报 VIDEO_BOUNDARY，起点 +500 ms、终点 +500 ms。"
+}

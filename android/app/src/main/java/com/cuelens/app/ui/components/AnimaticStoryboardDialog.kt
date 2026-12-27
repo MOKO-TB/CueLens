@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -59,6 +62,7 @@ import com.cuelens.app.ui.theme.CueColors
 import com.cuelens.app.ui.theme.CueDimens
 import com.cuelens.app.ui.theme.CueStatus
 import com.cuelens.app.ui.theme.CueTypography
+import com.cuelens.app.ui.components.CueTonalButton
 import com.cuelens.app.util.VideoThumbnailBox
 import kotlinx.coroutines.delay
 
@@ -66,13 +70,18 @@ import kotlinx.coroutines.delay
  * 拍前动态分镜草图预演（Animatic Storyboard）→ 实拍替换弹窗：
  * 按分镜槽位绘制端侧矢量构图草图，支持连续动态预演节奏；已拍摄槽位自动替换为实拍缩略图。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AnimaticStoryboardDialog(
     projectTitle: String,
     slots: List<ShotSlotEntity>,
     clips: List<ClipEntity>,
     onShootSlot: (ShotSlotEntity) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    /** 任务卡 02：统一引擎的槽位三态（有素材 / 目标已确认 / 已入剪）；为空时退回旧 isCompleted 兼容。 */
+    slotStates: List<com.cuelens.app.model.SlotGoalState> = emptyList(),
+    /** 任务卡 09：从分镜预演进入「用已拍素材试看 · 还剩 30 秒该拍什么」；为空时不显示入口（旧调用兼容）。 */
+    onOpenAnimaticPreview: (() -> Unit)? = null
 ) {
     var isPlayingAnimatic by remember { mutableStateOf(false) }
     var activeSlotIndex by remember { mutableIntStateOf(0) }
@@ -80,6 +89,10 @@ fun AnimaticStoryboardDialog(
     val clipsBySlotId = remember(clips) {
         clips.filter { it.slotId != null }.associateBy { it.slotId!! }
     }
+    val stateBySlotId = remember(slotStates) { slotStates.associateBy { it.slotId } }
+    fun isConfirmed(slot: ShotSlotEntity): Boolean = stateBySlotId[slot.id]?.goalConfirmed ?: slot.isCompleted
+    fun isCovered(slot: ShotSlotEntity): Boolean = stateBySlotId[slot.id]?.covered ?: slot.isCompleted
+    fun isCandidateOnly(slot: ShotSlotEntity): Boolean = stateBySlotId[slot.id]?.candidateOnly ?: false
 
     LaunchedEffect(isPlayingAnimatic, slots.size) {
         if (!isPlayingAnimatic || slots.isEmpty()) return@LaunchedEffect
@@ -91,20 +104,40 @@ fun AnimaticStoryboardDialog(
 
     val activeSlot = slots.getOrNull(activeSlotIndex)
     val activeClip = activeSlot?.let { clipsBySlotId[it.id] }
-    val completedCount = slots.count { it.isCompleted }
+    val completedCount = slots.count { isCovered(it) }
+    val confirmedCount = slots.count { isConfirmed(it) }
+    val inEditCount = if (slotStates.isNotEmpty()) slotStates.count { it.inEdit } else completedCount
 
     CueAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             CueDialogTitle(
                 title = "动态分镜预演 · $projectTitle",
-                subtitle = "已完成 $completedCount/${slots.size} 镜 · 点击任意分镜立即锁拍替换",
+                subtitle = if (slotStates.isNotEmpty()) {
+                    "有素材 $completedCount/${slots.size} 镜 · 目标已确认 $confirmedCount · 已入剪 $inEditCount · 点击任意分镜立即锁拍替换"
+                } else {
+                    "已完成 $completedCount/${slots.size} 镜 · 点击任意分镜立即锁拍替换"
+                },
                 icon = Icons.Outlined.Movie,
                 iconTint = CueColors.AccentBlue
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (onOpenAnimaticPreview != null) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        CueTonalButton(
+                            text = "用已拍素材试看 · 还剩 30 秒该拍什么",
+                            onClick = onOpenAnimaticPreview,
+                            status = CueStatus.INFO,
+                            icon = Icons.Outlined.PlayArrow
+                        )
+                    }
+                }
                 if (activeSlot != null) {
                     val shotType = ShotType.fromNameSafe(activeSlot.shotType)
                     Box(
@@ -257,9 +290,12 @@ fun AnimaticStoryboardDialog(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
-                                    if (slot.isCompleted) {
+                                    if (isConfirmed(slot)) {
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Icon(Icons.Outlined.CheckCircle, contentDescription = null, tint = CueColors.AccentEmerald, modifier = Modifier.size(13.dp))
+                                        Icon(Icons.Outlined.CheckCircle, contentDescription = "目标已确认", tint = CueColors.AccentEmerald, modifier = Modifier.size(13.dp))
+                                    } else if (isCandidateOnly(slot)) {
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Icon(Icons.Outlined.RadioButtonUnchecked, contentDescription = "有素材，待确认候选", tint = CueColors.AccentAmber, modifier = Modifier.size(13.dp))
                                     }
                                 }
                                 Text(
@@ -283,7 +319,17 @@ fun AnimaticStoryboardDialog(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Outlined.Videocam, contentDescription = null, tint = CueColors.OnInkPrimary, modifier = Modifier.size(14.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text(if (slot.isCompleted) "重拍" else "去拍", fontSize = CueTypography.noteSize, lineHeight = CueTypography.noteLine, color = CueColors.OnInkPrimary, fontWeight = CueTypography.emphasisWeight)
+                                    Text(
+                                        when {
+                                            isConfirmed(slot) -> "重拍"
+                                            isCandidateOnly(slot) -> "候选 · 去拍"
+                                            else -> "去拍"
+                                        },
+                                        fontSize = CueTypography.noteSize,
+                                        lineHeight = CueTypography.noteLine,
+                                        color = CueColors.OnInkPrimary,
+                                        fontWeight = CueTypography.emphasisWeight
+                                    )
                                 }
                             }
                         }

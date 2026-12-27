@@ -824,7 +824,7 @@ fun SettingsDialog(
                             color = CueColors.InkPrimary
                         )
                         Text(
-                            text = "记录结构化试用反馈与「CueLens vs 系统相机+通用剪辑」对照体验，导出脱敏 CSV 与 Markdown 汇总（样本数、均分、NPS、耗时 P50/P95、成片率）。需你同意后才记录，可一键清除。",
+                            text = "记录结构化试用反馈、「CueLens vs 系统相机+通用剪辑」对照体验，以及任务卡 10 的真人试用匿名记录（耗时、完成、撤销、错误类别、候选命中/缺口/推荐/原意检查计数）。真人试用默认关闭、需单独同意；导出脱敏 CSV 与 Markdown 汇总，无数据写「待实测」，可查看、逐条删除与一键清除。",
                             fontSize = CueTypography.noteSize,
                             lineHeight = CueTypography.noteLine,
                             color = CueColors.InkSecondary

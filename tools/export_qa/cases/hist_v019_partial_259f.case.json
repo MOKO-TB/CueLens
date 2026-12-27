@@ -1,0 +1,173 @@
+{
+  "schema_version": 1,
+  "case_id": "hist_v019_partial_259f",
+  "title": "v0.19.0 历史失败残片：3 段混合分辨率导出中断，259 帧 / 8.633 s 画面 + 9.102 s 音频（期望 18.0 s 时间线）",
+  "input_id": "v0.19.0_07首次导出失败_部分文件_259帧",
+  "media": "deliverables/CueLens_v0.19.0/evidence/07首次导出失败_部分文件_259帧.mp4",
+  "build": {
+    "version": "0.19.0",
+    "commit": null,
+    "apk_sha256": null,
+    "media_origin": "historical_v0.19.0",
+    "note": "v0.19.0 历史媒体（随 278907f 提交入库）。v0.19.0 的单独构建提交未记录；同版本 APK 哈希见 deliverables/CueLens_v0.19.0/README.md（debug 1261736D…、release-unsigned 1CBF0BBD…），无法从成片反查安装包。"
+  },
+  "constructed": true,
+  "content_kind": "synthetic_marked",
+  "privacy": {
+    "display_path": "media/hist_v019_partial_259f.mp4"
+  },
+  "expected": {
+    "duration_s": 18.0,
+    "width": 1920,
+    "height": 1080,
+    "aspect": "16:9",
+    "audio_required": true,
+    "video_required": true,
+    "frame_timing": "cfr_required",
+    "allow_frame_gaps": false,
+    "main_color": [
+      22,
+      48,
+      110
+    ]
+  },
+  "speed": 1.0,
+  "trim": {
+    "source_start_s": 0.0,
+    "source_end_s": 18.0
+  },
+  "test_tone": {
+    "beep_hz": 2000.0,
+    "beep_source_times_s": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9
+    ],
+    "beep_duration_ms": 70,
+    "expected_audio_offset_ms": 46.5,
+    "audio_offset_reference_threshold_ms": 80.0,
+    "supplement_tones": [
+      {
+        "event_id": "ev_wide",
+        "clip": "supp_wide",
+        "freq_hz": 1000.0,
+        "source_amp": 0.04375
+      }
+    ]
+  },
+  "events": [
+    {
+      "id": "ev_wide",
+      "kind": "picture_replacement",
+      "clip": "supp_wide",
+      "fit": "FIT",
+      "source_window_s": [
+        3.0,
+        5.0
+      ],
+      "expected_output_window_s": [
+        3.0,
+        5.0
+      ],
+      "speed": 1.0,
+      "supplement_source_start_s": 0.0,
+      "color": [
+        255,
+        122,
+        0
+      ]
+    }
+  ],
+  "mask_regions": [
+    {
+      "id": "mainmask",
+      "clip": "main",
+      "l": 0.75,
+      "t": 0.7,
+      "r": 0.95,
+      "b": 0.85,
+      "mode": "MOSAIC",
+      "check": "presence_synthetic",
+      "absence_check": true,
+      "note": "DB 项目 3 片段 30 的 manualRedactRegionsJson: l=0.75,t=0.70,r=0.95,b=0.85"
+    },
+    {
+      "id": "suppmask",
+      "clip": "supp_wide",
+      "l": 0.05,
+      "t": 0.05,
+      "r": 0.28,
+      "b": 0.25,
+      "mode": "MOSAIC",
+      "check": "presence_synthetic",
+      "absence_check": true,
+      "note": "DB 项目 3 片段 31 的 manualRedactRegionsJson: l=0.05,t=0.05,r=0.28,b=0.25"
+    }
+  ],
+  "reference": {
+    "audio_path": "deliverables/CueLens_v0.17.1_任务卡07/samples/main_10s_audio_reference.wav",
+    "correlation_windows_output_s": [
+      [
+        0.5,
+        2.3
+      ],
+      [
+        3.05,
+        4.95
+      ],
+      [
+        5.5,
+        7.5
+      ]
+    ],
+    "continuity_windows_output_s": [
+      [
+        0.5,
+        2.3
+      ],
+      [
+        3.05,
+        4.95
+      ],
+      [
+        5.5,
+        7.5
+      ]
+    ],
+    "min_correlation": 0.5
+  },
+  "tolerances": {
+    "video_boundary_frames": 1.0,
+    "duration_tolerance_ms": 80.0,
+    "tail_diff_tolerance_ms": 80.0,
+    "designed_tail_audio": false,
+    "audio_offset_reference_threshold_ms": 80.0,
+    "audio_offset_drift_frames": 1.0,
+    "audio_rms_gain_db": 3.0,
+    "correlation_max_lag_ms": 250.0,
+    "min_correlation": 0.5,
+    "vfr_irregular_fraction": 0.05,
+    "frame_gap_factor": 1.5,
+    "leak_supp_ratio": 0.1,
+    "leak_ref_ratio": 2.0,
+    "leak_abs_floor": 0.002,
+    "color_tolerance": 60.0,
+    "mask_min_gray_frac": 0.45,
+    "mask_min_edge": 25.0,
+    "mask_absence_max_gray_frac": 0.25,
+    "mask_absence_max_edge": 20.0,
+    "timecode_max_abs_residual_ms": 50.0
+  },
+  "expected_verdict": "FAIL",
+  "expected_codes": [
+    "TRUNCATED",
+    "TAIL_MISMATCH"
+  ],
+  "notes": "历史证据只读引用。logcat 摘录写“1,380,391 B / 259 帧 / 9.079 s”；9.079 s 是容器/音频时长（音频流 9.079 s），画面实际 259 帧 × 1/30 = 8.633 s，音频比画面长 0.469 s，且项目 3 时间线为 18.0 s，未见设计尾音声明。"
+}

@@ -55,7 +55,10 @@ object CanvasOverlayRenderer {
     fun createTimedBilingualSubtitlesOverlay(
         cues: List<SubtitleCueEntity>,
         trimStartMs: Long,
-        style: SubtitleStylePreset = SubtitleStylePreset.CLASSIC_DARK
+        style: SubtitleStylePreset = SubtitleStylePreset.CLASSIC_DARK,
+        clipGlobalStartMs: Long = 0L,
+        /** 任务卡 07：补充画面替主片目标时段时，局部成片时间按主片速度换算回主片源媒体时间；默认 1× 保持既有行为。 */
+        speed: Float = 1f
     ): TextureOverlay? {
         val validCues = cues
             .filter { it.textZh.isNotBlank() || it.textEn.isNotBlank() }
@@ -67,18 +70,16 @@ object CanvasOverlayRenderer {
         }
         val emptyBmp = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
 
+        // v0.17.1 修复：presentationTimeUs 是合成时间线全局时间，先减去片段全局起点再按原片时间匹配逐句字幕。
         fun findMatch(presentationTimeUs: Long): Pair<SubtitleCueEntity, Bitmap>? {
-            val clipTimeMs = trimStartMs + presentationTimeUs / 1_000L
-            for (i in rendered.indices) {
-                val cue = rendered[i].first
-                val inRange = if (i == rendered.lastIndex) {
-                    clipTimeMs >= cue.startMs && clipTimeMs <= cue.endMs
-                } else {
-                    clipTimeMs >= cue.startMs && clipTimeMs < cue.endMs
-                }
-                if (inRange) return rendered[i]
-            }
-            return null
+            val index = OverlayTimebase.activeCueIndex(
+                cues = validCues,
+                trimStartMs = trimStartMs,
+                clipGlobalStartMs = clipGlobalStartMs,
+                presentationTimeUs = presentationTimeUs,
+                speed = speed
+            ) ?: return null
+            return rendered[index]
         }
 
         return object : BitmapOverlay() {
@@ -97,7 +98,10 @@ object CanvasOverlayRenderer {
         }
     }
 
-    fun createAnimatedMotionCardOverlay(motion: MotionOverlayEntity): TextureOverlay {
+    fun createAnimatedMotionCardOverlay(
+        motion: MotionOverlayEntity,
+        clipGlobalStartMs: Long = 0L
+    ): TextureOverlay {
         val cardBmp = drawMotionCardBitmap(motion)
         val startUs = motion.startOffsetMs.coerceAtLeast(0L) * 1000L
         val endUs = (motion.startOffsetMs + motion.durationMs.coerceAtLeast(600L)) * 1000L
@@ -106,7 +110,9 @@ object CanvasOverlayRenderer {
             override fun getBitmap(presentationTimeUs: Long): Bitmap = cardBmp
 
             override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
-                if (presentationTimeUs < startUs || presentationTimeUs > endUs) {
+                // v0.17.1 修复：动效起止偏移按片段局部时间计算。
+                val localUs = OverlayTimebase.clipLocalUs(presentationTimeUs, clipGlobalStartMs)
+                if (localUs < startUs || localUs > endUs) {
                     return OverlaySettings.Builder()
                         .setAlphaScale(0f)
                         .setScale(0.01f, 0.01f)
@@ -114,8 +120,8 @@ object CanvasOverlayRenderer {
                 }
                 val enterUs = 260_000L
                 val exitUs = 240_000L
-                val elapsed = presentationTimeUs - startUs
-                val remain = endUs - presentationTimeUs
+                val elapsed = localUs - startUs
+                val remain = endUs - localUs
 
                 val enterProgress = (elapsed.toFloat() / enterUs).coerceIn(0f, 1f)
                 val eased = 1f - (1f - enterProgress).pow(3)
@@ -141,7 +147,10 @@ object CanvasOverlayRenderer {
      * 纹理尺寸 / 背景尺寸缩放），因此这里通过 [FrameFitBitmapOverlay] 在 [androidx.media3.common.util.Size]
      * 回调时按真实帧宽高比重建位图并放大到整帧，保证归一化坐标在任意画幅（横屏 / 竖屏）下准确落位。
      */
-    fun createPrivacyBlurOverlay(passerbyRegions: List<FaceRegion>): TextureOverlay? {
+    fun createPrivacyBlurOverlay(
+        passerbyRegions: List<FaceRegion>,
+        clipGlobalStartMs: Long = 0L
+    ): TextureOverlay? {
         val activePasserby = passerbyRegions.filter { it.isPasserby }
         if (activePasserby.isEmpty()) return null
 
@@ -165,18 +174,21 @@ object CanvasOverlayRenderer {
                 lastBucket = -99L
             }
 
+            // v0.17.1 修复：路人框时间戳以原片时间为口径，先换算为片段局部时间（第 2 段起不再漏脱敏）。
             override fun hasVisibleContent(presentationTimeUs: Long): Boolean {
-                return activePasserby.any { abs(it.timestampMs * 1000L - presentationTimeUs) <= 450_000L }
+                val localUs = OverlayTimebase.clipLocalUs(presentationTimeUs, clipGlobalStartMs)
+                return activePasserby.any { abs(it.timestampMs * 1000L - localUs) <= 450_000L }
             }
 
             override fun drawFrame(canvas: Canvas, w: Int, h: Int, presentationTimeUs: Long) {
-                val bucket = presentationTimeUs / 350_000L
+                val localUs = OverlayTimebase.clipLocalUs(presentationTimeUs, clipGlobalStartMs)
+                val bucket = localUs / 350_000L
                 if (bucket == lastBucket) return
                 lastBucket = bucket
 
                 canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
                 val matches = activePasserby.filter {
-                    abs(it.timestampMs * 1000L - presentationTimeUs) <= 450_000L
+                    abs(it.timestampMs * 1000L - localUs) <= 450_000L
                 }
                 matches.forEach { face ->
                     val cx = face.centerXNorm * w
@@ -208,13 +220,15 @@ object CanvasOverlayRenderer {
     /**
      * 手动脱敏框叠层：在当前原片时间点生效的矩形区域上绘制不透明像素马赛克 / 磨砂模糊遮盖。
      *
-     * 区域时间以原片时间为口径；叠层 presentationTimeUs 相对片段起点，故需加上 [trimStartMs]。
+     * 区域时间以原片时间为口径；v0.17.1 修复：叠层 presentationTimeUs 为合成时间线全局时间，
+     * 先减去片段全局起点 [clipGlobalStartMs]，再加 [trimStartMs] 换算回原片时间（修复第 2 段起限时脱敏框漏遮罩）。
      * 该叠层应放在画面变换 / 画幅裁切效果之前，使脱敏框随旋转、镜像、缩放、运镜与裁切一同作用于内容。
      * 同一时刻生效区域集合不变时不重绘位图，避免纹理重复上传。
      */
     fun createManualRedactionOverlay(
         regions: List<ManualRedactionRegion>,
-        trimStartMs: Long
+        trimStartMs: Long,
+        clipGlobalStartMs: Long = 0L
     ): TextureOverlay? {
         if (regions.isEmpty()) return null
         val mosaicDark = Paint().apply { color = Color.rgb(96, 107, 128); style = Paint.Style.FILL }
@@ -229,7 +243,7 @@ object CanvasOverlayRenderer {
             private var lastKey = ""
 
             fun active(presentationTimeUs: Long): List<ManualRedactionRegion> {
-                val sourceMs = trimStartMs + presentationTimeUs / 1_000L
+                val sourceMs = OverlayTimebase.sourceTimeMs(presentationTimeUs, clipGlobalStartMs, trimStartMs)
                 return ManualRedactionCodec.activeAt(regions, sourceMs)
             }
 
@@ -303,7 +317,8 @@ object CanvasOverlayRenderer {
     fun createTransitionOverlay(
         transition: ClipTransition,
         sourceClipDurMs: Long,
-        speed: Float
+        speed: Float,
+        clipGlobalStartMs: Long = 0L
     ): TextureOverlay? {
         if (transition == ClipTransition.NONE) return null
         val solidColor = if (transition == ClipTransition.FLASH_WHITE) Color.WHITE else Color.BLACK
@@ -319,7 +334,8 @@ object CanvasOverlayRenderer {
             override fun getBitmap(presentationTimeUs: Long): Bitmap = bmp
 
             override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
-                val t = presentationTimeUs.coerceAtLeast(0L)
+                // v0.17.1 修复：转场渐显/渐隐按片段局部时间推进（第 2 段起不再直接跳到结束态）。
+                val t = OverlayTimebase.clipLocalUs(presentationTimeUs, clipGlobalStartMs)
                 val alpha = when (transition) {
                     ClipTransition.NONE -> 0f
                     ClipTransition.FADE_BLACK -> when {
@@ -461,12 +477,31 @@ object CanvasOverlayRenderer {
         protected abstract fun drawFrame(canvas: Canvas, w: Int, h: Int, presentationTimeUs: Long)
     }
 
-    private fun drawSubtitleBitmap(
+    private const val SUBTITLE_BITMAP_WIDTH = 760
+
+    // Single-language captions (including English alone) use the larger bold primary paint.
+    private fun subtitlePaint(primary: Boolean) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = if (primary) 30f else 21f
+        textAlign = Paint.Align.CENTER
+        if (primary) typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+
+    internal fun subtitleWidthCheck(): (ReadingLine) -> Boolean {
+        val primary = subtitlePaint(true)
+        val secondary = subtitlePaint(false)
+        return { line ->
+            val english = if (line.zh.isEmpty()) primary else secondary
+            primary.measureText(BurnText.displayed(line.zh, BurnText.ZH_LIMIT)) > SUBTITLE_BITMAP_WIDTH ||
+                english.measureText(BurnText.displayed(line.en, BurnText.EN_LIMIT)) > SUBTITLE_BITMAP_WIDTH
+        }
+    }
+
+    internal fun drawSubtitleBitmap(
         zh: String,
         en: String,
         subtitleStyle: SubtitleStylePreset = SubtitleStylePreset.CLASSIC_DARK
     ): Bitmap {
-        val width = 760
+        val width = SUBTITLE_BITMAP_WIDTH
         val hasBoth = zh.isNotEmpty() && en.isNotEmpty()
         val height = if (hasBoth) 114 else 68
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -498,20 +533,11 @@ object CanvasOverlayRenderer {
             color = bgArgb
             style = Paint.Style.FILL
         }
-        val zhPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = zhArgb
-            textSize = 30f
-            textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val enPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = enArgb
-            textSize = 21f
-            textAlign = Paint.Align.CENTER
-        }
+        val zhPaint = subtitlePaint(primary = true).apply { color = zhArgb }
+        val enPaint = subtitlePaint(primary = false).apply { color = enArgb }
 
-        val zhShow = if (zh.length > 24) zh.take(24) + "…" else zh
-        val enShow = if (en.length > 44) en.take(44) + "…" else en
+        val zhShow = BurnText.displayed(zh, BurnText.ZH_LIMIT)
+        val enShow = BurnText.displayed(en, BurnText.EN_LIMIT)
 
         val textWidth = maxOf(
             if (zhShow.isNotEmpty()) zhPaint.measureText(zhShow) else 0f,
@@ -599,7 +625,8 @@ object CanvasOverlayRenderer {
         title: String,
         metaLine: String,
         startOffsetMs: Long,
-        durationMs: Long
+        durationMs: Long,
+        clipGlobalStartMs: Long = 0L
     ): TextureOverlay? {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty() || durationMs < 400L) return null
@@ -612,11 +639,13 @@ object CanvasOverlayRenderer {
             override fun getBitmap(presentationTimeUs: Long): Bitmap = bmp
 
             override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
-                if (presentationTimeUs < startUs || presentationTimeUs > endUs) {
+                // v0.17.1 修复：片尾摘要卡按片段局部时间生效（多片段工程的片尾卡不再消失）。
+                val localUs = OverlayTimebase.clipLocalUs(presentationTimeUs, clipGlobalStartMs)
+                if (localUs < startUs || localUs > endUs) {
                     return OverlaySettings.Builder().setAlphaScale(0f).build()
                 }
-                val enter = ((presentationTimeUs - startUs).toFloat() / fadeUs).coerceIn(0f, 1f)
-                val exit = ((endUs - presentationTimeUs).toFloat() / fadeUs).coerceIn(0f, 1f)
+                val enter = ((localUs - startUs).toFloat() / fadeUs).coerceIn(0f, 1f)
+                val exit = ((endUs - localUs).toFloat() / fadeUs).coerceIn(0f, 1f)
                 return OverlaySettings.Builder()
                     .setBackgroundFrameAnchor(0f, 0f)
                     .setOverlayFrameAnchor(0f, 0f)
