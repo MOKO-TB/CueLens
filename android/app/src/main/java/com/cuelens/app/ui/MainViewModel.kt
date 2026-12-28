@@ -1260,28 +1260,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application), C
         }
     }
 
+    private var firstDemoChecked = false
+    private val _preparingFirstDemo = MutableStateFlow(false)
+    val preparingFirstDemo: StateFlow<Boolean> = _preparingFirstDemo.asStateFlow()
+
+    fun skipFirstDemoGuide() {
+        if (!_preparingFirstDemo.value) return
+        // 安装可能已开始写入数据库。保留后台安装结果，仅取消自动打开。
+        demoQuickStartStore.skipAutoOpen()
+        _preparingFirstDemo.value = false
+    }
+
     fun ensureFirstLaunchDemoIfNeeded() {
+        // Activity 重建可能再次进入 LaunchedEffect，一次会话只触发一次自动准备。
+        if (firstDemoChecked) return
+        firstDemoChecked = true
+        if (_isInstallingDemo.value || projects.value.isNotEmpty() || demoQuickStartStore.skipAutomaticGuide) return
+        _isInstallingDemo.value = true
         viewModelScope.launch {
-            if (projects.value.isEmpty()) {
-                _isInstallingDemo.value = true
-                try {
-                    val projectId = withContext(Dispatchers.IO) {
-                        DemoProjectInstaller.ensureFirstLaunchDemo(getApplication())
-                    }
-                    if (projectId != null) {
-                        _activeProjectId.value = projectId
-                        _currentTab.value = CueTab.PROJECTS
-                        // 仅在确实没有用户真实工程时自动打开 4 步提示；已有用户工程不打扰。
-                        val onlyDemoProjects = withContext(Dispatchers.IO) {
-                            repository.getAllProjectsOnce().none { !it.isDemoData }
-                        }
-                        if (onlyDemoProjects) startFirstLaunchDemoQuickStart(projectId)
-                    }
-                } catch (e: Exception) {
-                    _feedbackMessage.value = "首次演示数据未能生成：${e.message ?: "请稍后重试"}；临时文件已清理，可在项目页点击「一键体验」重试。"
-                } finally {
-                    _isInstallingDemo.value = false
+            try {
+                // Room 的首次发射可能晚于首页。已有工程时不显示短暂的首次准备提示。
+                val existing = withContext(Dispatchers.IO) { repository.getAllProjectsOnce() }
+                if (existing.any { !it.isDemoData }) return@launch
+                _preparingFirstDemo.value = existing.isEmpty()
+                val projectId = withContext(Dispatchers.IO) {
+                    DemoProjectInstaller.ensureFirstLaunchDemo(getApplication())
+                } ?: return@launch
+                val hasUsers = withContext(Dispatchers.IO) {
+                    repository.getAllProjectsOnce().any { !it.isDemoData }
                 }
+                // 在最后一次挂起之后复核导航，不能抢走正在拍摄或刚创建的工程。
+                if (canPresentFirstDemo(
+                        projectId, _activeProjectId.value, _currentTab.value == CueTab.PROJECTS,
+                        hasUsers, demoQuickStartStore.skipAutomaticGuide
+                    )
+                ) {
+                    _activeProjectId.value = projectId
+                    startFirstLaunchDemoQuickStart(projectId)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (e: Exception) {
+                if (!demoQuickStartStore.skipAutomaticGuide) {
+                    _feedbackMessage.value = "首次演示数据未能生成：${e.message ?: "请稍后重试"}；可在项目页点击「一键体验」重试。"
+                }
+            } finally {
+                _preparingFirstDemo.value = false
+                _isInstallingDemo.value = false
             }
         }
     }

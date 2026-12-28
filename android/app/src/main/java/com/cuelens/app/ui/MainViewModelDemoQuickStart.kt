@@ -20,6 +20,14 @@ import kotlinx.coroutines.withContext
  * - 本文件只负责把状态机接到真实工程数据与现有能力（缺口清单、只换画面、导出、重置副本）；
  * - 引导本身不申请相机权限；相机授权仍由取景页既有流程负责，拒绝后可直接用示例画面完成替换。
  */
+internal fun canPresentFirstDemo(
+    demoId: Long,
+    activeId: Long?,
+    onHome: Boolean,
+    hasUserProjects: Boolean,
+    skipped: Boolean
+): Boolean = !skipped && onHome && !hasUserProjects && (activeId == null || activeId == demoId)
+
 internal fun MainViewModel.updateDemoQuickStart(
     transform: (DemoQuickStartState) -> DemoQuickStartState
 ): DemoQuickStartState {

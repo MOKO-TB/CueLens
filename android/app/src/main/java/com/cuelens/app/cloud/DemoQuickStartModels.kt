@@ -168,9 +168,17 @@ internal class DemoQuickStartStore(private val kv: KeyValueStore) {
         if (!state.started) kv.remove(KEY) else kv.putString(KEY, DemoQuickStartCodec.encode(state))
     }
 
-    fun clear() = kv.remove(KEY)
+    // 跳过自动引导不能清空用户已完成的步骤，也不影响手动打开。
+    fun skipAutoOpen() = kv.putString(SKIP_AUTO, "1")
+    val skipAutomaticGuide: Boolean get() = kv.getString(SKIP_AUTO) == "1"
+
+    fun clear() {
+        kv.remove(KEY)
+        kv.remove(SKIP_AUTO)
+    }
 
     companion object {
         const val KEY = "demo_quick_start_v1"
+        private const val SKIP_AUTO = "demo_quick_start_skip_auto"
     }
 }

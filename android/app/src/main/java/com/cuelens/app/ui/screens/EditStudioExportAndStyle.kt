@@ -94,6 +94,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import com.cuelens.app.ui.components.CueSecondaryButton
@@ -610,17 +611,19 @@ internal fun ExportResultCard(
         else -> Icons.Outlined.MovieCreation
     }
     StudioCard(cornerRadius = 24.dp, contentPadding = 14.dp, borderColor = tone.copy(alpha = .32f)) {
-        Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+        Row(Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(34.dp).clip(CircleShape).background(tone.copy(alpha = .12f)),
                 contentAlignment = Alignment.Center) {
                 Icon(symbol, null, Modifier.size(20.dp), tint = tone)
             }
             Spacer(Modifier.width(9.dp))
-            Text(phase.title, Modifier.weight(1f), color = CueColors.InkPrimary,
+            // 只播报阶段变化。进度条仍可按需查询，避免百分比每次更新都打断读屏。
+            Text(phase.title, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, color = CueColors.InkPrimary,
                 fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 22.sp)
             if (exportStatus is ExportStatus.Running) {
-                Text("${exportStatus.progressPercent.coerceIn(0, 100)}%", color = tone, fontWeight = FontWeight.Bold)
+                Text("${exportStatus.progressPercent.coerceIn(0, 100)}%",
+                    modifier = Modifier.clearAndSetSemantics {}, color = tone, fontWeight = FontWeight.Bold)
             }
         }
         Spacer(Modifier.height(8.dp))

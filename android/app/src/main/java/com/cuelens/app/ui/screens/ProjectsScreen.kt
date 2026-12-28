@@ -67,6 +67,15 @@ import androidx.compose.ui.unit.sp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.net.Uri
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
+import com.cuelens.app.model.ExportStatus
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.cuelens.app.data.ClipEntity
 import com.cuelens.app.data.ProjectEntity
 import com.cuelens.app.data.ShotSlotEntity
@@ -143,7 +152,14 @@ fun ProjectsScreen(
     orphanCount: Int = 0,
     trashCount: Int = 0,
     onOpenStorageManager: () -> Unit = {},
-    onImportSharedShotList: (SharedShotListPlan) -> Unit = {}
+    onImportSharedShotList: (SharedShotListPlan) -> Unit = {},
+    lastWorkspace: CueTab? = null,
+    hasUndoHistory: Boolean = false,
+    exportStatus: ExportStatus = ExportStatus.Idle,
+    blockedReplacements: Int = 0,
+    pendingTake: Boolean = false,
+    isImporting: Boolean = false,
+    onImportVideos: (List<Uri>) -> Unit
 ) {
     var showProjectTools by rememberSaveable { mutableStateOf(false) }
     var showShotListShareDialog by remember { mutableStateOf(false) }
@@ -152,9 +168,9 @@ fun ProjectsScreen(
     ) { uri: Uri? ->
         if (uri != null) onImportProjectBundle(uri)
     }
-    var pendingTemplate by remember { mutableStateOf<SceneTemplate?>(null) }
-    var titleDraft by remember { mutableStateOf("") }
-    var intentDraft by remember { mutableStateOf("") }
+    var pendingTemplate by rememberSaveable { mutableStateOf<SceneTemplate?>(null) }
+    var titleDraft by rememberSaveable { mutableStateOf("") }
+    var intentDraft by rememberSaveable { mutableStateOf("") }
 
     val heroProject = projects.firstOrNull { it.id == activeProjectId } ?: projects.firstOrNull()
     val clipsByProject = remember(allClips) { allClips.groupBy { it.projectId } }
@@ -163,6 +179,87 @@ fun ProjectsScreen(
         pendingTemplate = tpl
         titleDraft = "${tpl.displayName} · ${todayShort()}"
         intentDraft = tpl.defaultIntent
+    }
+
+    val active = heroProject?.takeIf { it.id == activeProjectId }
+    val report = gapReport?.takeIf { it.projectId == active?.id }
+    val clips = clipsByProject[heroProject?.id].orEmpty()
+    val paths = remember(clips) { clips.map { it.filePath } }
+    val missing by key(active?.id) {
+        produceState(0, paths) {
+            value = 0
+            value = withContext(Dispatchers.IO) { unavailableFiles(paths) }
+        }
+    }
+    val hint = active?.let { projectHint(it.id, report, exportStatus, blockedReplacements, missing, pendingTake) }
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var deleteId by remember { mutableStateOf<Long?>(null) }
+    var importTarget by rememberSaveable { mutableStateOf<Long?>(null) }
+    var importChanged by remember { mutableStateOf(false) }
+    val importVideos = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) {
+            if (importTarget != null && importTarget == active?.id) onImportVideos(uris) else importChanged = true
+        }
+    }
+    // selectProject 会丢弃当前撤销历史，同时使正在导出的回调失效。
+    var switchTarget by remember(active?.id) { mutableStateOf<Long?>(null) }
+    val busy = exportStatus is ExportStatus.Running || isImporting
+    val filtered = remember(projects, search) { projects.filter { projectMatches(it, search) } }
+    val importAction: @Composable () -> Unit = {
+        if (active != null) {
+            CueSecondaryButton(
+                text = if (isImporting) "正在导入素材…" else "导入素材到当前项目",
+                enabled = !busy,
+                onClick = {
+                    importTarget = active.id
+                    importVideos.launch(arrayOf("video/*"))
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        if (importChanged) {
+            CueStatusBanner(message = "当前项目已变更，请重新选择导入素材", status = CueStatus.INFO,
+                actionLabel = "知道了", onAction = { importChanged = false })
+        }
+    }
+    val archive: LazyListScope.() -> Unit = {
+        item {
+            CueSectionHeader(title = "全部档案 (${projects.size})") {
+                if (projects.isNotEmpty() || searchOpen) {
+                    IconButton(onClick = {
+                        searchOpen = !searchOpen
+                        if (!searchOpen) search = ""
+                    }) {
+                        Icon(if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
+                            if (searchOpen) "关闭搜索" else "搜索项目", tint = CueColors.InkSecondary)
+                    }
+                }
+            }
+        }
+        if (searchOpen) item {
+            CueTextField(search, { search = it }, Modifier.fillMaxWidth(),
+                label = "按项目名或主题搜索", singleLine = true)
+        }
+        if (projects.isEmpty()) item { EmptyProjectsNoticeCard() }
+        else if (filtered.isEmpty()) item { Text("未找到匹配项目", color = CueColors.InkSecondary) }
+        items(filtered, key = { it.id }) { project ->
+            val pClips = clipsByProject[project.id].orEmpty()
+            ProjectArchiveCard(
+                project = project,
+                clipsCount = pClips.size,
+                coverPath = pClips.lastOrNull { it.thumbnailPath.isNotBlank() }?.thumbnailPath.orEmpty(),
+                isCurrent = project.id == activeProjectId,
+                onSelect = {
+                    when (projectAction(active?.id, project.id, busy, hasUndoHistory)) {
+                        HomeProjectAction.RESUME -> onSelectProject(project.id, primaryTab(lastWorkspace, pClips.size, hint))
+                        HomeProjectAction.OPEN -> onSelectProject(project.id, primaryTab(null, pClips.size, null))
+                        HomeProjectAction.CONFIRM_SWITCH, HomeProjectAction.BUSY -> switchTarget = project.id
+                    }
+                },
+                onDelete = { deleteId = project.id }
+            )
+        }
     }
 
     if (isTablet) {
@@ -210,6 +307,7 @@ fun ProjectsScreen(
                             onOpenStoryboard = onOpenStoryboard,
                             onGenerateCreativeScript = onGenerateCreativeScript,
                             isDemo = hp.isDemoData,
+                            hint = hint,
                             gapReport = if (hp.id == activeProjectId) gapReport else null,
                             onOpenGapReport = onOpenGapReport,
                             onOpenAiTransparency = onOpenAiTransparency,
@@ -221,6 +319,7 @@ fun ProjectsScreen(
                         capsules = timeCapsules,
                         onClick = onOpenTimeCapsule
                     )
+                    importAction()
                     DemoEntryCard(onInstallDemo = onInstallDemo, isInstalling = isInstallingDemo)
                     ProjectBundleEntryCard(
                         hasActiveProject = heroProject != null,
@@ -271,24 +370,7 @@ fun ProjectsScreen(
                     contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    item {
-                        CueSectionHeader(title = "全部档案 (${projects.size})")
-                    }
-                    if (projects.isEmpty()) {
-                        item { EmptyProjectsNoticeCard() }
-                    } else {
-                        items(projects, key = { it.id }) { project ->
-                            val pClips = clipsByProject[project.id].orEmpty()
-                            ProjectArchiveCard(
-                                project = project,
-                                clipsCount = pClips.size,
-                                coverPath = pClips.lastOrNull { it.thumbnailPath.isNotBlank() }?.thumbnailPath.orEmpty(),
-                                isCurrent = project.id == activeProjectId,
-                                onSelect = { onSelectProject(project.id, CueTab.CAMERA) },
-                                onDelete = { onDeleteProject(project.id) }
-                            )
-                        }
-                    }
+                    archive()
                 }
             }
         }
@@ -328,6 +410,7 @@ fun ProjectsScreen(
                         onOpenStoryboard = onOpenStoryboard,
                         onGenerateCreativeScript = onGenerateCreativeScript,
                         isDemo = hp.isDemoData,
+                        hint = hint,
                         gapReport = if (hp.id == activeProjectId) gapReport else null,
                         onOpenGapReport = onOpenGapReport,
                         onOpenAiTransparency = onOpenAiTransparency,
@@ -369,6 +452,7 @@ fun ProjectsScreen(
                     )
                 }
 
+                item { importAction() }
                 item { DemoEntryCard(onInstallDemo = onInstallDemo, isInstalling = isInstallingDemo) }
 
                 item {
@@ -400,26 +484,38 @@ fun ProjectsScreen(
 
             }
 
-            item {
-                CueSectionHeader(title = "全部档案 (${projects.size})")
-            }
-
-            if (projects.isEmpty()) {
-                item { EmptyProjectsNoticeCard() }
-            } else {
-                items(projects, key = { it.id }) { project ->
-                    val pClips = clipsByProject[project.id].orEmpty()
-                    ProjectArchiveCard(
-                        project = project,
-                        clipsCount = pClips.size,
-                        coverPath = pClips.lastOrNull { it.thumbnailPath.isNotBlank() }?.thumbnailPath.orEmpty(),
-                        isCurrent = project.id == activeProjectId,
-                        onSelect = { onSelectProject(project.id, CueTab.CAMERA) },
-                        onDelete = { onDeleteProject(project.id) }
-                    )
-                }
-            }
+            archive()
         }
+    }
+
+    projects.firstOrNull { it.id == switchTarget }?.let { target ->
+        AlertDialog(
+            onDismissRequest = { switchTarget = null },
+            title = { Text(if (busy) "当前项目正在处理素材" else "切换到「${target.title}」？") },
+            text = { Text(if (busy) "请等导入或导出完成后再切换项目。"
+                else "切换后会清空当前项目的撤销记录。确认继续吗？") },
+            confirmButton = {
+                CueTextAction(if (busy) "知道了" else "切换项目", onClick = {
+                    switchTarget = null
+                    if (!busy) onSelectProject(target.id, primaryTab(null, clipsByProject[target.id].orEmpty().size, null))
+                })
+            },
+            dismissButton = {
+                if (!busy) CueTextAction("取消", onClick = { switchTarget = null })
+            }
+        )
+    }
+    projects.firstOrNull { it.id == deleteId }?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteId = null },
+            title = { Text("删除项目？") },
+            text = { Text("确定删除「${target.title}」？该操作无法撤销。") },
+            confirmButton = { CueSecondaryButton("确认删除", {
+                deleteId = null
+                onDeleteProject(target.id)
+            }, destructive = true) },
+            dismissButton = { CueTextAction("取消", onClick = { deleteId = null }) }
+        )
     }
 
     pendingTemplate?.let { tpl ->
@@ -558,7 +654,7 @@ private fun ProjectsTopBar(
         if (compact) {
             Box {
                 IconButton(onClick = { showMenu = true }) {
-                    Icon(Icons.Outlined.MoreVert, contentDescription = "项目更多操作")
+                    Icon(Icons.Outlined.MoreVert, contentDescription = "项目更多操作", tint = CueColors.InkPrimary)
                 }
                 DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                     DropdownMenuItem(
@@ -682,7 +778,8 @@ private fun HeroProjectCard(
     onOpenAiTransparency: () -> Unit = {},
     onShootGapSlot: (Long) -> Unit = {},
     onCalibrateGapHint: (com.cuelens.app.model.ShotType, Boolean) -> Unit = { _, _ -> },
-    compact: Boolean = false
+    compact: Boolean = false,
+    hint: HomeHint? = null
 ) {
     val completedSlots = gapReport?.coveredSlots ?: 0
     val totalSlots = if (isCurrentActive) activeSlots.size else 5
@@ -782,6 +879,10 @@ private fun HeroProjectCard(
                 modifier = Modifier.weight(1f),
                 icon = Icons.Outlined.Movie
             )
+        }
+        if (hint != null && hint.destination != HomeDestination.CHECKLIST) {
+            val tab = if (hint.destination == HomeDestination.ALBUM) CueTab.ALBUM else CueTab.EDIT
+            CueTextAction(hint.message, onClick = { onSelectProject(project.id, tab) })
         }
         if (compact && isCurrentActive) {
             CueTextAction(if (showDetails) "收起创作工具" else "创作工具", onClick = { showDetails = !showDetails })
@@ -1128,7 +1229,7 @@ private fun ProjectArchiveCard(
             IconButton(onClick = onDelete) {
                 Icon(
                     Icons.Outlined.DeleteOutline,
-                    contentDescription = "删除项目",
+                    contentDescription = "删除项目 ${project.title}",
                     tint = CueColors.InkSecondary
                 )
             }

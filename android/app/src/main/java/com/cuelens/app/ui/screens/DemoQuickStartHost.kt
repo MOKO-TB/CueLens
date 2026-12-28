@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -109,6 +110,9 @@ fun DemoQuickStartHost(
     val currentTab by vm.currentTab.collectAsState()
     val isApplying by vm.isDemoFallbackApplying.collectAsState()
     val isResetting by vm.isDemoResetting.collectAsState()
+    val preparing by vm.preparingFirstDemo.collectAsState()
+    // 矮窗口中悬浮胶囊会挡住相册筛选；进度不变，回首页或恢复窗口高度即可继续。
+    val compactAlbum = currentTab == CueTab.ALBUM && LocalConfiguration.current.screenHeightDp < 480
 
     var showResetMenu by remember { mutableStateOf(false) }
     var overwriteTarget by remember { mutableStateOf<Pair<Long, String>?>(null) }
@@ -136,7 +140,17 @@ fun DemoQuickStartHost(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        if (guide.started && !guide.visible && currentTab != CueTab.CAMERA) {
+        if (preparing && !guide.visible && currentTab == CueTab.PROJECTS) {
+            CueStatusBanner(
+                message = "正在本机准备示例，可先新建项目",
+                status = CueStatus.INFO,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 82.dp)
+                    .widthIn(max = 520.dp),
+                actionLabel = "跳过引导",
+                onAction = vm::skipFirstDemoGuide
+            )
+        } else if (guide.started && !guide.visible && currentTab != CueTab.CAMERA && !compactAlbum) {
             StudioPill(
                 onClick = { vm.openDemoQuickStart() },
                 modifier = Modifier

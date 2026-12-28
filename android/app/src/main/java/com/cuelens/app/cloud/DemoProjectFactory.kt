@@ -21,7 +21,7 @@ import java.time.ZoneId
  * 完全程序生成的匿名演示项目：无校名、人名、本机路径或版权素材。
  *
  * R18（开发版 v0.23.0 / 32，非比赛冻结版 v0.21.1）主线：
- * - 5 段 640×360 / 12fps / 4 秒无声 MP4 首次写入应用私有目录，供离线编排、核对与 Media3 导出；
+ * - 5 段 640×360 / 30fps / 4 秒无声 MP4 首次写入应用私有目录，供离线编排、核对与 Media3 导出；
  * - 6 个分镜槽位中「桌边插座特写」故意缺失，形成 1 个可恢复缺口；
  * - 口述原句「窗边很适合自习，但我坐的这桌没看到插座」保留限定范围（只说我坐的这桌，不推断全店）；
  * - 第 3 段「窗边自习桌中景」带候选标签，供「只换画面，保留原声」试用；拒绝相机权限时也能完成替换。
@@ -32,6 +32,10 @@ object DemoProjectFactory {
     const val DEMO_MARKER = "[演示数据]"
     const val DEMO_ENGINE_TAG = "程序生成演示素材"
     const val CLIP_DURATION_MS = 4_000L
+
+    // 与应用版本独立，旧工程继续引用其原始素材，不原地替换已编辑的工程。
+    const val MEDIA_REVISION = "cfr30_v1"
+    const val MEDIA_MARKER = "演示素材：30fps（$MEDIA_REVISION）"
 
     /** 当前演示版本标注：开发版，不得与比赛冻结版 v0.21.1 / 29 混用。 */
     const val DEMO_VERSION_LABEL = "演示版本 v0.23.0 / 32（开发版，非比赛冻结版 v0.21.1）"
@@ -67,9 +71,9 @@ object DemoProjectFactory {
         val sourceSceneIndices: List<Int>
     )
 
-    /** 是否为当前版本（R18 窗边自习桌）的演示工程：必须同时带演示标识且标题属于当前演示线。 */
+    /** 是否为当前版本（R18 窗边自习桌）的演示工程：必须同时带演示标识、当前标题及素材版本。 */
     fun isCurrentDemoProject(project: ProjectEntity): Boolean =
-        project.isDemoData && project.title.startsWith(DEMO_TITLE)
+        project.isDemoData && project.title.startsWith(DEMO_TITLE) && MEDIA_MARKER in project.userIntent
 
     /** 口述主片：携带主线原句的片段（用于「只换画面，保留原声」）。 */
     fun isDemoQuoteClip(clip: ClipEntity): Boolean =
@@ -196,7 +200,7 @@ object DemoProjectFactory {
             title = DEMO_TITLE,
             templateName = SceneTemplate.CUSTOM.name,
             userIntent = "$DEMO_MARKER 程序生成的窗边自习桌演示（非真实拍摄）：5 段生成画面 + 1 个缺口，" +
-                "体验发现缺口、补拍或用示例画面替换、核对导出。主线原句：$MAIN_QUOTE（$MAIN_QUOTE_SCOPE_NOTE）。$DEMO_VERSION_LABEL。",
+                "体验发现缺口、补拍或用示例画面替换、核对导出。主线原句：$MAIN_QUOTE（$MAIN_QUOTE_SCOPE_NOTE）。$DEMO_VERSION_LABEL。$MEDIA_MARKER。",
             createdAt = now,
             updatedAt = now,
             lastPlanEngine = "演示数据 · 待离线编排",

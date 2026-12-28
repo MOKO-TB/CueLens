@@ -220,7 +220,7 @@ class DemoProjectInstallerCore(
     }
 
     private fun demoFileName(index: Int, clip: ClipEntity): String =
-        "demo_${index + 1}_${clip.shotType.lowercase()}.mp4"
+        "demo_${DemoProjectFactory.MEDIA_REVISION}_${index + 1}_${clip.shotType.lowercase()}.mp4"
 
     companion object {
         const val STAGING_PREFIX = "demo_install_"

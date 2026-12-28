@@ -10,6 +10,7 @@ import android.media.MediaCodecList
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.Build
 import com.cuelens.app.data.ClipEntity
 import com.cuelens.app.data.CueDatabase
 import com.cuelens.app.data.CueRepository
@@ -34,8 +35,6 @@ import kotlin.math.roundToInt
 object DemoProjectInstaller {
     private const val WIDTH = 640
     private const val HEIGHT = 360
-    private const val FPS = 12
-    private const val DURATION_MS = DemoProjectFactory.CLIP_DURATION_MS
     private const val BITRATE = 1_200_000
     private val installMutex = Mutex()
 
@@ -174,16 +173,32 @@ object DemoProjectInstaller {
         val format = MediaFormat.createVideoFormat(mime, WIDTH, HEIGHT).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, BITRATE)
-            setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
+            setInteger(MediaFormat.KEY_FRAME_RATE, DemoFrameClock.FPS)
+            // 仅此离线绘制的无声演示按输出顺序计帧，禁用 B 帧重排。
+            if (Build.VERSION.SDK_INT >= 29) setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
-        val codec = MediaCodec.createEncoderByType(mime)
         if (outFile.exists()) outFile.delete()
         val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        try {
+            val codec = MediaCodec.createEncoderByType(mime)
+            try {
+                encodeScenes(codec, format, muxer, sceneIndex)
+            } finally {
+                runCatching { codec.stop() }
+                codec.release()
+            }
+        } finally {
+            muxer.release()
+        }
+    }
+
+    private fun encodeScenes(codec: MediaCodec, format: MediaFormat, muxer: MediaMuxer, sceneIndex: Int) {
         var trackIndex = -1
         val muxerLifecycle = DemoMuxerLifecycle()
         val bufferInfo = MediaCodec.BufferInfo()
-        val frameCount = (DURATION_MS / 1000.0 * FPS).roundToInt()
+        val clock = DemoFrameClock()
+        val frameCount = DemoFrameClock.FRAME_COUNT
         val colors = listOf(
             intArrayOf(0xFF24475C.toInt(), 0xFFE7B87B.toInt()),
             intArrayOf(0xFF5A4034.toInt(), 0xFFD9A566.toInt()),
@@ -197,24 +212,23 @@ object DemoProjectInstaller {
                 muxer.start()
             }
         }
+        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        val surface = codec.createInputSurface()
         try {
-            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-            val surface = codec.createInputSurface()
             codec.start()
             for (frame in 0 until frameCount) {
                 val canvas = surface.lockCanvas(null)
                 drawScene(canvas, sceneIndex, frame, frameCount, colors[sceneIndex % colors.size])
                 surface.unlockCanvasAndPost(canvas)
-                drainEncoder(codec, muxer, bufferInfo, trackIndex, onTrackStarted, endOfStream = false)
-                Thread.sleep(1000L / FPS)
+                drainEncoder(codec, muxer, bufferInfo, clock, trackIndex, onTrackStarted, endOfStream = false)
             }
             codec.signalEndOfInputStream()
-            drainEncoder(codec, muxer, bufferInfo, trackIndex, onTrackStarted, endOfStream = true)
+            drainEncoder(codec, muxer, bufferInfo, clock, trackIndex, onTrackStarted, endOfStream = true)
+            clock.checkComplete()
+            // stop 写入 MP4 尾部索引，失败时不能将半成品移入可复用目录。
+            muxer.stop()
         } finally {
-            runCatching { codec.stop() }
-            runCatching { codec.release() }
-            if (muxerLifecycle.isStarted) runCatching { muxer.stop() }
-            runCatching { muxer.release() }
+            surface.release()
         }
     }
 
@@ -278,7 +292,7 @@ object DemoProjectInstaller {
                 canvas.drawRect(110f, 255f, 530f, 295f, paint)
                 paint.color = Color.rgb(232, 179, 102)
                 for (i in 0 until 24) {
-                    val amp = 8f + 28f * kotlin.math.abs(kotlin.math.sin((frame + i * 3) * 0.35)).toFloat()
+                    val amp = 8f + 28f * kotlin.math.abs(kotlin.math.sin((t * 48 + i * 3) * 0.35)).toFloat()
                     canvas.drawRoundRect(145f + i * 15f, 275f - amp / 2, 153f + i * 15f, 275f + amp / 2, 3f, 3f, paint)
                 }
             }
@@ -311,6 +325,7 @@ object DemoProjectInstaller {
         codec: MediaCodec,
         muxer: MediaMuxer,
         info: MediaCodec.BufferInfo,
+        clock: DemoFrameClock,
         currentTrackIndex: Int,
         onTrackStarted: (Int) -> Unit,
         endOfStream: Boolean
@@ -321,7 +336,7 @@ object DemoProjectInstaller {
         while (guard++ < 500) {
             val outIndex = codec.dequeueOutputBuffer(info, if (endOfStream) 10_000L else 0L)
             if (outIndex == MediaCodec.INFO_TRY_AGAIN_LATER) {
-                if (!endOfStream || (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0)) return
+                if (!endOfStream) return
                 continue
             }
             if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
@@ -332,17 +347,21 @@ object DemoProjectInstaller {
                 continue
             }
             if (outIndex >= 0) {
-                val buffer = codec.getOutputBuffer(outIndex)
-                if (buffer != null && info.size > 0 && track >= 0 && muxerRunning &&
-                    info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0
-                ) {
-                    buffer.position(info.offset)
-                    buffer.limit(info.offset + info.size)
-                    muxer.writeSampleData(track, buffer, info)
+                try {
+                    if (info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
+                        check(track >= 0 && muxerRunning) { "演示编码未启动视频轨道" }
+                        val buffer = checkNotNull(codec.getOutputBuffer(outIndex))
+                        buffer.position(info.offset)
+                        buffer.limit(info.offset + info.size)
+                        info.presentationTimeUs = clock.nextTimeUs()
+                        muxer.writeSampleData(track, buffer, info)
+                    }
+                } finally {
+                    codec.releaseOutputBuffer(outIndex, false)
                 }
-                codec.releaseOutputBuffer(outIndex, false)
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
             }
         }
+        check(!endOfStream) { "演示视频编码结束超时" }
     }
 }

@@ -13,7 +13,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -74,8 +77,8 @@ internal fun AlbumEditFilters(
     onEdit: (EditFilter) -> Unit, onFilter: (AlbumFilter) -> Unit
 ) {
     var open by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Row(Modifier.weight(1f).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    val editOptions: @Composable (Modifier) -> Unit = { modifier ->
+        Row(modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             EditFilter.entries.forEach { option ->
                 val active = edit == option
                 Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(16.dp))
@@ -90,8 +93,16 @@ internal fun AlbumEditFilters(
                 }
             }
         }
+    }
+    val typeMenu: @Composable () -> Unit = {
         Box {
-            TextButton(onClick = { open = true }, contentPadding = PaddingValues(horizontal = 5.dp)) {
+            TextButton(
+                onClick = { open = true },
+                modifier = Modifier.heightIn(min = 48.dp).semantics {
+                    stateDescription = if (filter == AlbumFilter.ALL) "不限类型" else "当前筛选：${filter.label}"
+                },
+                contentPadding = PaddingValues(horizontal = 5.dp)
+            ) {
                 val tint = if (filter == AlbumFilter.ALL) CueColors.InkPrimary else CueColors.AccentBlue
                 Icon(Icons.Outlined.Tune, null, Modifier.size(17.dp), tint = tint)
                 Spacer(Modifier.width(4.dp))
@@ -115,4 +126,21 @@ internal fun AlbumEditFilters(
             }
         }
     }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (stackAlbumFilters(maxWidth.value, LocalDensity.current.fontScale)) {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                editOptions(Modifier.fillMaxWidth())
+                typeMenu()
+            }
+        } else {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                editOptions(Modifier.weight(1f))
+                typeMenu()
+            }
+        }
+    }
 }
+
+// 三个单选项和类型菜单，按实际可用宽度判断，避免大字体下单字换行。
+internal fun stackAlbumFilters(widthDp: Float, fontScale: Float): Boolean =
+    widthDp < 84f + 194f * fontScale.coerceAtLeast(1f)

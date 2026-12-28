@@ -122,6 +122,32 @@ class DemoInstallCoreTest {
     )
 
     @Test
+    fun `old same-title VFR project and its files survive an upgrade and a retry`() = withTempDir { root ->
+        val legacy = DemoProjectFactory.buildSeed(7L).project.copy(userIntent = "保留旧演示的编辑")
+        val store = FakeDemoStore(listOf(legacy))
+        val oldFile = File(root, "demo_clips/demo_1_wide.mp4")
+        oldFile.parentFile!!.mkdirs()
+        val original = ByteArray(5000) { 42 }
+        oldFile.writeBytes(original)
+        val failed = runCatching { runBlocking { core(store, root, failAtScene = 3).installOrReuse() } }
+        assertTrue(failed.exceptionOrNull() is IOException)
+        assertEquals(listOf(legacy), store.projects)
+        assertEquals(listOf(oldFile), oldFile.parentFile!!.listFiles()!!.toList())
+
+        val renders = mutableListOf<Int>()
+        val installer = core(store, root, renders)
+        val fresh = runBlocking { installer.installOrReuse() }
+        assertFalse(fresh.reused)
+        assertEquals(listOf(0, 1, 2, 3, 4), renders)
+        assertTrue(store.projects.contains(legacy))
+        assertTrue(original.contentEquals(oldFile.readBytes()))
+        assertTrue(store.clipsOf(fresh.projectId).all { File(it.filePath).name.startsWith("demo_cfr30_v1_") })
+        assertEquals(fresh.projectId, runBlocking { installer.installOrReuse() }.projectId)
+        assertEquals(2, store.projects.size)
+        assertTrue(store.deleteCalls.isEmpty())
+    }
+
+    @Test
     fun `first install writes marked demo with one recoverable gap and repeat install reuses it`() = withTempDir { root ->
         val store = FakeDemoStore()
         val renderCalls = mutableListOf<Int>()
@@ -141,7 +167,7 @@ class DemoInstallCoreTest {
 
         val demoFiles = File(root, "demo_clips").listFiles().orEmpty().map { it.name }.sorted()
         assertEquals(
-            listOf("demo_1_wide.mp4", "demo_2_transition.mp4", "demo_3_medium.mp4", "demo_4_close_up.mp4", "demo_5_talking.mp4"),
+            listOf("demo_cfr30_v1_1_wide.mp4", "demo_cfr30_v1_2_transition.mp4", "demo_cfr30_v1_3_medium.mp4", "demo_cfr30_v1_4_close_up.mp4", "demo_cfr30_v1_5_talking.mp4"),
             demoFiles
         )
         val slots = store.slotsOf(first.projectId)
@@ -223,8 +249,8 @@ class DemoInstallCoreTest {
     @Test
     fun `preExistingValidDemoFilesAreReusedAndKeptWhenALaterRenderFails`() = withTempDir { root ->
         val demoDir = File(root, "demo_clips").apply { mkdirs() }
-        val existing1 = File(demoDir, "demo_1_wide.mp4").apply { writeBytes(ByteArray(5_000)) }
-        val existing2 = File(demoDir, "demo_2_transition.mp4").apply { writeBytes(ByteArray(5_000)) }
+        val existing1 = File(demoDir, "demo_cfr30_v1_1_wide.mp4").apply { writeBytes(ByteArray(5_000)) }
+        val existing2 = File(demoDir, "demo_cfr30_v1_2_transition.mp4").apply { writeBytes(ByteArray(5_000)) }
         val store = FakeDemoStore()
         val renderCalls = mutableListOf<Int>()
         val installer = core(store, root, renderCalls, failAtScene = 2)
@@ -234,7 +260,7 @@ class DemoInstallCoreTest {
         assertEquals(listOf(2), renderCalls)
         assertTrue(existing1.exists() && existing1.length() == 5_000L)
         assertTrue(existing2.exists() && existing2.length() == 5_000L)
-        assertEquals(listOf("demo_1_wide.mp4", "demo_2_transition.mp4"), demoDir.listFiles().orEmpty().map { it.name }.sorted())
+        assertEquals(listOf("demo_cfr30_v1_1_wide.mp4", "demo_cfr30_v1_2_transition.mp4"), demoDir.listFiles().orEmpty().map { it.name }.sorted())
         assertTrue(store.projects.isEmpty())
         assertTrue(File(root, "demo_clips_staging").listFiles().isNullOrEmpty())
     }

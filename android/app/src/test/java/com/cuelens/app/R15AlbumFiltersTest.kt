@@ -7,6 +7,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class R15AlbumFiltersTest {
+    @Test fun filtersUseAvailableWidthAndFontScale() {
+        assertFalse(stackAlbumFilters(320f, 1f))
+        assertTrue(stackAlbumFilters(320f, 1.5f))
+        assertTrue(stackAlbumFilters(260f, 1f))
+        assertFalse(stackAlbumFilters(540f, 2f))
+    }
+
     private val source = ClipEntity(id = 11, projectId = 3, filePath = "clip.mp4", durationMs = 1500,
         shotType = ShotType.WIDE.name, sharpnessScore = 60, exposureScore = 60, stabilityScore = 60,
         engineTag = "test", includeInEdit = true)

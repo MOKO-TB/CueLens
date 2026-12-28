@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -309,6 +310,10 @@ private fun CueLensRoot(
     val currentTab by vm.currentTab.collectAsState()
     val projects by vm.projects.collectAsState()
     val activeProjectId by vm.activeProjectId.collectAsState()
+    var lastWorkspace by rememberSaveable(activeProjectId) { mutableStateOf<CueTab?>(null) }
+    LaunchedEffect(activeProjectId, currentTab) {
+        if (currentTab == CueTab.CAMERA || currentTab == CueTab.EDIT) lastWorkspace = currentTab
+    }
     val activeProject by vm.activeProject.collectAsState()
     val activeSlots by vm.activeSlots.collectAsState()
     val activeClips by vm.activeClips.collectAsState()
@@ -668,7 +673,18 @@ private fun CueLensRoot(
                         onCreateProject = { title, tpl, intent ->
                             vm.createAndOpenProject(title, tpl, intent)
                         },
-                        onSelectProject = { pid, tab -> vm.selectProject(pid, tab) },
+                        onSelectProject = { pid, tab ->
+                            if (pid == activeProjectId) vm.switchTab(tab) else vm.selectProject(pid, tab)
+                        },
+                        lastWorkspace = lastWorkspace,
+                        hasUndoHistory = canUndo || canUndoRedaction,
+                        exportStatus = exportStatus,
+                        blockedReplacements = activeResolvedPictureReplacements.count {
+                            it.association.projectId == activeProjectId && !it.isExportable
+                        },
+                        pendingTake = guidedReshoot?.let { it.projectId == activeProjectId && it.candidateId != null } == true,
+                        isImporting = isImporting,
+                        onImportVideos = { uris -> vm.importVideosFromGallery(uris, navigateToEdit = true) },
                         onDeleteProject = { pid -> vm.deleteProject(pid) },
                         onOpenRelay = { showLanRelay = true },
                         onOpenTelemetry = { showTelemetry = true },

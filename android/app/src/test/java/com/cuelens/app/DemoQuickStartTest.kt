@@ -10,11 +10,38 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import com.cuelens.app.ui.canPresentFirstDemo
 
 /**
  * R18 · 4 步轻量任务提示：跳过 / 返回 / 重新打开 / 重启恢复 / 完成计时。
  */
 class DemoQuickStartTest {
+
+    @Test
+    fun `finishing background preparation only opens a still relevant guide`() {
+        assertTrue(canPresentFirstDemo(4, null, true, false, false))
+        assertTrue(canPresentFirstDemo(4, 4, true, false, false))
+        assertFalse(canPresentFirstDemo(4, 7, true, false, false))
+        assertFalse(canPresentFirstDemo(4, 4, false, false, false))
+        assertFalse(canPresentFirstDemo(4, 4, true, true, false))
+        assertFalse(canPresentFirstDemo(4, 4, true, false, true))
+    }
+
+    @Test
+    fun `skip persists independently of guide progress and clear resets both`() {
+        val kv = InMemoryKeyValueStore()
+        val store = DemoQuickStartStore(kv)
+        assertFalse(store.skipAutomaticGuide)
+        val progress = DemoQuickStartMachine.fresh(4, 123L)
+        store.save(progress)
+        store.skipAutoOpen()
+        val restored = DemoQuickStartStore(kv)
+        assertTrue(restored.skipAutomaticGuide)
+        assertEquals(progress, restored.load())
+        restored.clear()
+        assertFalse(store.skipAutomaticGuide)
+        assertFalse(store.load().started)
+    }
 
     @Test
     fun `steps can go next back skip dismiss and reopen without losing progress`() {

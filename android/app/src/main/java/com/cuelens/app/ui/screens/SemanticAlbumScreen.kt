@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -330,9 +331,7 @@ fun SemanticAlbumScreen(
     ) {
         item(span = { GridItemSpan(colCount) }) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("素材相册", Modifier.weight(1f), fontSize = 22.sp, lineHeight = 28.sp,
-                        fontWeight = FontWeight.Bold, color = CueColors.InkPrimary)
+                val albumActions: @Composable () -> Unit = {
                     if (!unifiedMode) {
                         CueTextAction(if (showAlbumTools) "收起工具" else "相册工具",
                             onClick = { showAlbumTools = !showAlbumTools; focus.clearFocus() })
@@ -340,6 +339,26 @@ fun SemanticAlbumScreen(
                     CuePrimaryButton(if (isImporting) "导入中" else "导入",
                         onClick = { launchSafeGalleryImport() }, icon = Icons.Outlined.AddPhotoAlternate,
                         enabled = !isImporting, loading = isImporting)
+                }
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val fontScale = LocalConfiguration.current.fontScale
+                    val separateTitle = !unifiedMode && stackAlbumFilters(maxWidth.value, fontScale)
+                    val title: @Composable (Modifier) -> Unit = { modifier ->
+                        Text("素材相册", modifier, fontSize = 22.sp, lineHeight = 28.sp,
+                            fontWeight = FontWeight.Bold, color = CueColors.InkPrimary)
+                    }
+                    if (separateTitle) {
+                        Column {
+                            title(Modifier.fillMaxWidth())
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically) { albumActions() }
+                        }
+                    } else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            title(Modifier.weight(1f))
+                            albumActions()
+                        }
+                    }
                 }
                 if (denied) {
                     val consented = systemDenied && PrivacyConsentStore.hasConsented(context, PrivacyAccessType.GALLERY_MEDIA)
