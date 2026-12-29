@@ -2,6 +2,7 @@ package com.cuelens.app.data
 
 import android.content.Context
 import com.cuelens.app.audio.EdgeOfflineAsrEngine
+import com.cuelens.app.cloud.DemoProjectInstaller
 import com.cuelens.app.widget.CueLensWidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -33,6 +34,10 @@ object LocalDataWiper {
 
     suspend fun wipeAll(context: Context): LocalDataWipeResult = withContext(Dispatchers.IO) {
         val app = context.applicationContext
+        DemoProjectInstaller.withLocalDataWipe(app) { wipePrivateData(app) }
+    }
+
+    private fun wipePrivateData(app: Context): LocalDataWipeResult {
         // 先释放可能持有模型文件句柄的识别器，再删文件
         runCatching { EdgeOfflineAsrEngine.releaseRecognizer() }
 
@@ -60,7 +65,7 @@ object LocalDataWiper {
             LocalDataInventory.dirSize(app.cacheDir) +
             (app.getExternalFilesDir(null)?.let { LocalDataInventory.dirSize(it) } ?: 0L)
 
-        LocalDataWipeResult(
+        return LocalDataWipeResult(
             databaseCleared = true,
             prefsCleared = clearedPrefs,
             filesDeleted = deleted,

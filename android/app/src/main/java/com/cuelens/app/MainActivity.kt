@@ -165,6 +165,10 @@ import com.cuelens.app.ui.screens.LanRelayDialog
 import com.cuelens.app.ui.screens.MulticamAlignDialog
 import com.cuelens.app.ui.screens.ProjectsScreen
 import com.cuelens.app.ui.screens.DemoQuickStartHost
+import com.cuelens.app.ui.screens.DemoQuickStartResumeAction
+import com.cuelens.app.ui.openDemoQuickStart
+import com.cuelens.app.ui.components.CueStatusBanner
+import com.cuelens.app.ui.theme.CueStatus
 import com.cuelens.app.ui.screens.PostShootGapReportDialog
 import com.cuelens.app.ui.screens.PrivacyDataManagerDialog
 import com.cuelens.app.ui.screens.RightsReceiptDialog
@@ -308,6 +312,10 @@ private fun CueLensRoot(
     onRegisterCameraKeyHandler: (((Int) -> Boolean)?) -> Unit = {}
 ) {
     val currentTab by vm.currentTab.collectAsState()
+    val demoGuide by vm.demoQuickStart.collectAsState()
+    val preparingDemo by vm.preparingFirstDemo.collectAsState()
+    val canResumeDemo = demoGuide.started && !demoGuide.visible
+    val openDemoGuide = { vm.openDemoQuickStart() }
     val projects by vm.projects.collectAsState()
     val activeProjectId by vm.activeProjectId.collectAsState()
     var lastWorkspace by rememberSaveable(activeProjectId) { mutableStateOf<CueTab?>(null) }
@@ -660,7 +668,7 @@ private fun CueLensRoot(
         val isTablet = maxWidth >= 600.dp && maxHeight >= 480.dp
         val isWideTablet = maxWidth >= 840.dp
         isTabletModeObserved = isTablet
-        val tabContent: @Composable (Modifier) -> Unit = { slotModifier ->
+        val pageContent: @Composable (Modifier) -> Unit = { slotModifier ->
             Box(modifier = slotModifier) {
                 when (currentTab) {
                     CueTab.PROJECTS -> ProjectsScreen(
@@ -684,7 +692,23 @@ private fun CueLensRoot(
                         },
                         pendingTake = guidedReshoot?.let { it.projectId == activeProjectId && it.candidateId != null } == true,
                         isImporting = isImporting,
-                        onImportVideos = { uris -> vm.importVideosFromGallery(uris, navigateToEdit = true) },
+                        onImportVideos = { projectId, uris ->
+                            vm.importVideosFromGallery(uris, navigateToEdit = true, expectedProjectId = projectId)
+                        },
+                        demoEntry = when {
+                            preparingDemo && !demoGuide.visible -> ({
+                                CueStatusBanner(
+                                    message = "正在本机准备示例，可先新建项目",
+                                    status = CueStatus.INFO,
+                                    actionLabel = "跳过引导",
+                                    onAction = vm::skipFirstDemoGuide
+                                )
+                            })
+                            canResumeDemo -> ({
+                                DemoQuickStartResumeAction(demoGuide, openDemoGuide)
+                            })
+                            else -> null
+                        },
                         onDeleteProject = { pid -> vm.deleteProject(pid) },
                         onOpenRelay = { showLanRelay = true },
                         onOpenTelemetry = { showTelemetry = true },
@@ -1153,6 +1177,24 @@ private fun CueLensRoot(
             }
         }
 
+        val tabContent: @Composable (Modifier) -> Unit = { modifier ->
+            if (currentTab == CueTab.EDIT || currentTab == CueTab.ALBUM) {
+                Column(modifier) {
+                    pageContent(Modifier.weight(1f).fillMaxWidth())
+                    if (canResumeDemo) {
+                        DemoQuickStartResumeAction(
+                            guide = demoGuide,
+                            onOpen = openDemoGuide,
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            } else {
+                pageContent(modifier)
+            }
+        }
+
         // 任务卡 03：进入精剪默认收起全局导航（顶栏常显 返回项目 / 转相册 / 展开导航）；离开剪辑页自动恢复
         val hideGlobalNav = currentTab == CueTab.EDIT && editSession.focusNavCollapsed
         if (isTablet) {
@@ -1229,8 +1271,7 @@ private fun CueLensRoot(
             )
         }
 
-        // R18 · 90 秒演示体验独立宿主（不改首页 / ProjectsScreen 主入口结构）：
-        // 首次安装演示后自动打开 4 步提示；收起后底部胶囊可重新打开；首页入口由 R10 后续集成人接线。
+        // R18 首次自动打开引导弹窗；收起后的入口由页面布局提供。
         DemoQuickStartHost(
             vm = vm,
             onOpenGapReport = { showGapReport = true },

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -29,6 +30,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.Assessment
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.AutoStories
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.LocalCafe
 import androidx.compose.material.icons.outlined.MovieCreation
 import androidx.compose.material.icons.outlined.Movie
+import androidx.compose.material.icons.outlined.PrivacyTip
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Videocam
@@ -52,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,7 +63,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -159,7 +166,8 @@ fun ProjectsScreen(
     blockedReplacements: Int = 0,
     pendingTake: Boolean = false,
     isImporting: Boolean = false,
-    onImportVideos: (List<Uri>) -> Unit
+    onImportVideos: (projectId: Long, uris: List<Uri>) -> Unit,
+    demoEntry: (@Composable () -> Unit)? = null
 ) {
     var showProjectTools by rememberSaveable { mutableStateOf(false) }
     var showShotListShareDialog by remember { mutableStateOf(false) }
@@ -194,55 +202,91 @@ fun ProjectsScreen(
     val hint = active?.let { projectHint(it.id, report, exportStatus, blockedReplacements, missing, pendingTake) }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf("") }
+    var focusSearchOnOpen by remember { mutableStateOf(false) }
+    val searchFocusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
     var deleteId by remember { mutableStateOf<Long?>(null) }
     var importTarget by rememberSaveable { mutableStateOf<Long?>(null) }
-    var importChanged by remember { mutableStateOf(false) }
+    var importMessage by remember { mutableStateOf<String?>(null) }
+    val busy = exportStatus is ExportStatus.Running || isImporting
     val importVideos = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val target = importTarget
+        importTarget = null
         if (uris.isNotEmpty()) {
-            if (importTarget != null && importTarget == active?.id) onImportVideos(uris) else importChanged = true
+            when {
+                target == null || target != active?.id ->
+                    importMessage = "当前项目已变更，请重新选择导入素材。"
+                busy -> importMessage = "项目正在导入或导出，请稍后重试。"
+                else -> onImportVideos(target, uris)
+            }
         }
     }
     // selectProject 会丢弃当前撤销历史，同时使正在导出的回调失效。
     var switchTarget by remember(active?.id) { mutableStateOf<Long?>(null) }
-    val busy = exportStatus is ExportStatus.Running || isImporting
     val filtered = remember(projects, search) { projects.filter { projectMatches(it, search) } }
-    val importAction: @Composable () -> Unit = {
-        if (active != null) {
-            CueSecondaryButton(
-                text = if (isImporting) "正在导入素材…" else "导入素材到当前项目",
-                enabled = !busy,
-                onClick = {
-                    importTarget = active.id
-                    importVideos.launch(arrayOf("video/*"))
-                },
-                modifier = Modifier.fillMaxWidth()
-            )
+    val projectImport = active?.let { project ->
+        {
+            importMessage = null
+            importTarget = project.id
+            try {
+                importVideos.launch(arrayOf("video/*"))
+            } catch (_: android.content.ActivityNotFoundException) {
+                importTarget = null
+                importMessage = "系统文件选择器不可用。"
+            }
         }
-        if (importChanged) {
-            CueStatusBanner(message = "当前项目已变更，请重新选择导入素材", status = CueStatus.INFO,
-                actionLabel = "知道了", onAction = { importChanged = false })
+    }
+    val importNotice: @Composable () -> Unit = {
+        importMessage?.let { message ->
+            CueStatusBanner(message = message, status = CueStatus.INFO,
+                actionLabel = "知道了", onAction = { importMessage = null })
         }
     }
     val archive: LazyListScope.() -> Unit = {
-        item {
-            CueSectionHeader(title = "全部档案 (${projects.size})") {
-                if (projects.isNotEmpty() || searchOpen) {
-                    IconButton(onClick = {
-                        searchOpen = !searchOpen
-                        if (!searchOpen) search = ""
-                    }) {
-                        Icon(if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
-                            if (searchOpen) "关闭搜索" else "搜索项目", tint = CueColors.InkSecondary)
+        item(key = "archive_search") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                CueSectionHeader(title = "全部档案 (${projects.size})") {
+                    if (projects.isNotEmpty() || searchOpen) {
+                        IconButton(onClick = {
+                            if (searchOpen) {
+                                focusManager.clearFocus()
+                                search = ""
+                                focusSearchOnOpen = false
+                            } else {
+                                focusSearchOnOpen = true
+                            }
+                            searchOpen = !searchOpen
+                        }) {
+                            Icon(if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
+                                if (searchOpen) "关闭搜索" else "搜索项目", tint = CueColors.InkSecondary)
+                        }
+                    }
+                }
+                if (searchOpen) {
+                    CueTextField(search, { search = it }, Modifier.fillMaxWidth().focusRequester(searchFocusRequester),
+                        label = "按项目名或主题搜索", singleLine = true)
+                    LaunchedEffect(focusSearchOnOpen) {
+                        if (focusSearchOnOpen) {
+                            searchFocusRequester.requestFocus()
+                            focusSearchOnOpen = false
+                        }
                     }
                 }
             }
         }
-        if (searchOpen) item {
-            CueTextField(search, { search = it }, Modifier.fillMaxWidth(),
-                label = "按项目名或主题搜索", singleLine = true)
-        }
         if (projects.isEmpty()) item { EmptyProjectsNoticeCard() }
-        else if (filtered.isEmpty()) item { Text("未找到匹配项目", color = CueColors.InkSecondary) }
+        else if (filtered.isEmpty()) item {
+            CueEmptyState(
+                title = "未找到匹配项目",
+                icon = Icons.Outlined.Search,
+                action = {
+                    CueTextAction("清除搜索", onClick = {
+                        search = ""
+                        focusManager.clearFocus()
+                    })
+                }
+            )
+        }
         items(filtered, key = { it.id }) { project ->
             val pClips = clipsByProject[project.id].orEmpty()
             ProjectArchiveCard(
@@ -275,11 +319,14 @@ fun ProjectsScreen(
                 vlmConfig = vlmConfig,
                 onOpenRelay = onOpenRelay,
                 onOpenTelemetry = onOpenTelemetry,
-                onOpenSettings = onOpenSettings
+                onOpenSettings = onOpenSettings,
+                onOpenPrivacy = onOpenStorageManager
             )
             feedbackMessage?.let { message ->
                 ProjectFeedbackCard(message = message, onDismiss = onDismissFeedback)
             }
+            importNotice()
+            demoEntry?.invoke()
 
             Row(
                 modifier = Modifier
@@ -304,6 +351,9 @@ fun ProjectsScreen(
                             isCurrentActive = hp.id == activeProjectId,
                             activeSlots = activeSlots,
                             onSelectProject = onSelectProject,
+                            onImportMedia = projectImport,
+                            importEnabled = !busy && importTarget == null,
+                            isImporting = isImporting,
                             onOpenStoryboard = onOpenStoryboard,
                             onGenerateCreativeScript = onGenerateCreativeScript,
                             isDemo = hp.isDemoData,
@@ -319,7 +369,6 @@ fun ProjectsScreen(
                         capsules = timeCapsules,
                         onClick = onOpenTimeCapsule
                     )
-                    importAction()
                     DemoEntryCard(onInstallDemo = onInstallDemo, isInstalling = isInstallingDemo)
                     ProjectBundleEntryCard(
                         hasActiveProject = heroProject != null,
@@ -366,7 +415,8 @@ fun ProjectsScreen(
                 LazyColumn(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight(),
+                        .fillMaxHeight()
+                        .imePadding(),
                     contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -380,6 +430,7 @@ fun ProjectsScreen(
                 .fillMaxSize()
                 .background(CueColors.BgCanvas)
                 .statusBarsPadding()
+                .imePadding()
                 .padding(horizontal = CueDimens.pagePaddingPhone),
             contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp)
@@ -390,12 +441,15 @@ fun ProjectsScreen(
                     onOpenRelay = onOpenRelay,
                     onOpenTelemetry = onOpenTelemetry,
                     onOpenSettings = onOpenSettings,
+                    onOpenPrivacy = onOpenStorageManager,
                     compact = true
                 )
             }
             feedbackMessage?.let { message ->
                 item { ProjectFeedbackCard(message = message, onDismiss = onDismissFeedback) }
             }
+            if (importMessage != null) item { importNotice() }
+            demoEntry?.let { entry -> item { entry() } }
 
             heroProject?.let { hp ->
                 val hpClips = clipsByProject[hp.id].orEmpty()
@@ -407,6 +461,9 @@ fun ProjectsScreen(
                         isCurrentActive = hp.id == activeProjectId,
                         activeSlots = activeSlots,
                         onSelectProject = onSelectProject,
+                        onImportMedia = projectImport,
+                        importEnabled = !busy && importTarget == null,
+                        isImporting = isImporting,
                         onOpenStoryboard = onOpenStoryboard,
                         onGenerateCreativeScript = onGenerateCreativeScript,
                         isDemo = hp.isDemoData,
@@ -452,7 +509,6 @@ fun ProjectsScreen(
                     )
                 }
 
-                item { importAction() }
                 item { DemoEntryCard(onInstallDemo = onInstallDemo, isInstalling = isInstallingDemo) }
 
                 item {
@@ -623,6 +679,7 @@ private fun ProjectsTopBar(
     onOpenRelay: () -> Unit,
     onOpenTelemetry: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenPrivacy: () -> Unit,
     compact: Boolean = false
 ) {
     var showMenu by remember { mutableStateOf(false) }
@@ -672,6 +729,14 @@ private fun ProjectsTopBar(
                         }
                     )
                     DropdownMenuItem(
+                        text = { Text("隐私与数据管理") },
+                        leadingIcon = { Icon(Icons.Outlined.PrivacyTip, contentDescription = null) },
+                        onClick = {
+                            showMenu = false
+                            onOpenPrivacy()
+                        }
+                    )
+                    DropdownMenuItem(
                         text = { Text(if (vlmConfig.hasValidKey) "设置 · 云端已连" else "设置 · 离线引擎") },
                         onClick = {
                             showMenu = false
@@ -686,6 +751,9 @@ private fun ProjectsTopBar(
         ) {
             TopBarPill(onClick = onOpenRelay, icon = Icons.Outlined.CastConnected, label = "接力", tint = CueColors.AccentBlue)
             TopBarPill(onClick = onOpenTelemetry, icon = Icons.Outlined.Assessment, label = "数据", tint = CueColors.InkPrimary)
+            IconButton(onClick = onOpenPrivacy) {
+                Icon(Icons.Outlined.PrivacyTip, contentDescription = "隐私与数据管理", tint = CueColors.InkPrimary)
+            }
             StudioPill(
                 onClick = onOpenSettings,
                 containerColor = CueColors.CardSurface,
@@ -779,7 +847,10 @@ private fun HeroProjectCard(
     onShootGapSlot: (Long) -> Unit = {},
     onCalibrateGapHint: (com.cuelens.app.model.ShotType, Boolean) -> Unit = { _, _ -> },
     compact: Boolean = false,
-    hint: HomeHint? = null
+    hint: HomeHint? = null,
+    onImportMedia: (() -> Unit)? = null,
+    importEnabled: Boolean = false,
+    isImporting: Boolean = false
 ) {
     val completedSlots = gapReport?.coveredSlots ?: 0
     val totalSlots = if (isCurrentActive) activeSlots.size else 5
@@ -878,6 +949,16 @@ private fun HeroProjectCard(
                 onClick = { onSelectProject(project.id, CueTab.EDIT) },
                 modifier = Modifier.weight(1f),
                 icon = Icons.Outlined.Movie
+            )
+        }
+        if (isCurrentActive && onImportMedia != null) {
+            Spacer(modifier = Modifier.height(8.dp))
+            CueSecondaryButton(
+                text = if (isImporting) "正在导入素材…" else "导入素材",
+                onClick = onImportMedia,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = importEnabled,
+                icon = Icons.Outlined.AddPhotoAlternate
             )
         }
         if (hint != null && hint.destination != HomeDestination.CHECKLIST) {

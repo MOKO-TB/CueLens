@@ -10,10 +10,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,10 +38,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -79,20 +75,38 @@ import com.cuelens.app.ui.theme.CueDimens
 import com.cuelens.app.ui.theme.CueStatus
 import com.cuelens.app.ui.theme.CueTypography
 
-/**
- * R18 · 90 秒演示体验的独立宿主（首页入口由 R10 后续集成人接线，本卡不改 ProjectsScreen 主入口结构）。
- *
- * 集成点（见 deliverables/R18/README.md）：
- * 1. 在 MainActivity 的 CueLensRoot 中、现有弹窗区域之前调用一次 [DemoQuickStartHost]，传入
- *    `onOpenGapReport = { showGapReport = true }` 与 `onOpenQuotePicture = { clipId -> ... }`；
- * 2. 首页需要显式入口时，在 R10 的首页组件中放置 [DemoQuickStartEntryCard]，点击调用 `vm.openDemoQuickStart()`。
- *
- * 行为约定：
- * - 首次安装演示后自动打开第 1 步；每一步可跳过、返回；收起后底部悬浮胶囊可重新打开；
- * - 引导不申请相机权限；「去补拍」只进入既有取景页，由取景页按既有流程请求权限；
- *   拒绝权限时可直接点「用示例画面替换（免相机权限）」用已有演示素材完成只换画面；
- * - 重置默认新建独立演示副本；覆盖旧演示必须核对演示标识并再次确认，禁止按标题删除用户工程。
- */
+@Composable
+internal fun DemoQuickStartResumeAction(
+    guide: DemoQuickStartState,
+    onOpen: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    StudioPill(
+        onClick = onOpen,
+        modifier = modifier.widthIn(max = 520.dp),
+        containerColor = CueColors.AccentBlueSoft,
+        borderColor = CueColors.AccentBlue.copy(alpha = 0.35f),
+        cornerRadius = CueDimens.radiusXl,
+        minTouchTarget = true,
+        horizontalPadding = 16.dp,
+        verticalPadding = 10.dp
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.AutoStories, contentDescription = null, tint = CueColors.AccentBlue,
+                modifier = Modifier.size(CueDimens.iconSizeSm))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = if (guide.finished) "演示体验 · 已完成（点此回看 / 重置）" else "继续体验 · ${guide.progressText}",
+                fontSize = CueTypography.captionSize,
+                lineHeight = CueTypography.captionLine,
+                fontWeight = CueTypography.emphasisWeight,
+                color = CueColors.InkPrimary
+            )
+        }
+    }
+}
+
+/** 引导演示弹窗与生命周期。恢复入口由当前页面在正常布局中放置。 */
 @Composable
 fun DemoQuickStartHost(
     vm: MainViewModel,
@@ -110,10 +124,6 @@ fun DemoQuickStartHost(
     val currentTab by vm.currentTab.collectAsState()
     val isApplying by vm.isDemoFallbackApplying.collectAsState()
     val isResetting by vm.isDemoResetting.collectAsState()
-    val preparing by vm.preparingFirstDemo.collectAsState()
-    // 矮窗口中悬浮胶囊会挡住相册筛选；进度不变，回首页或恢复窗口高度即可继续。
-    val compactAlbum = currentTab == CueTab.ALBUM && LocalConfiguration.current.screenHeightDp < 480
-
     var showResetMenu by remember { mutableStateOf(false) }
     var overwriteTarget by remember { mutableStateOf<Pair<Long, String>?>(null) }
 
@@ -137,55 +147,6 @@ fun DemoQuickStartHost(
     val applied = quoteClip != null && resolved.any { it.isExportable && it.mainClipId == quoteClip.id }
     val cameraGranted = remember(guide.visible, guide.step, currentTab) {
         ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-    }
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (preparing && !guide.visible && currentTab == CueTab.PROJECTS) {
-            CueStatusBanner(
-                message = "正在本机准备示例，可先新建项目",
-                status = CueStatus.INFO,
-                modifier = Modifier.align(Alignment.BottomCenter)
-                    .navigationBarsPadding().padding(horizontal = 12.dp).padding(bottom = 82.dp)
-                    .widthIn(max = 520.dp),
-                actionLabel = "跳过引导",
-                onAction = vm::skipFirstDemoGuide
-            )
-        } else if (guide.started && !guide.visible && currentTab != CueTab.CAMERA && !compactAlbum) {
-            StudioPill(
-                onClick = { vm.openDemoQuickStart() },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 82.dp)
-                    .widthIn(max = 520.dp),
-                containerColor = CueColors.AccentBlueSoft,
-                borderColor = CueColors.AccentBlue.copy(alpha = 0.35f),
-                cornerRadius = CueDimens.radiusXl,
-                minTouchTarget = true,
-                horizontalPadding = 16.dp,
-                verticalPadding = 10.dp
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Outlined.AutoStories,
-                        contentDescription = null,
-                        tint = CueColors.AccentBlue,
-                        modifier = Modifier.size(CueDimens.iconSizeSm)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (guide.finished) "演示体验 · 已完成（点此回看 / 重置）" else "继续体验 · ${guide.progressText}",
-                        fontSize = CueTypography.captionSize,
-                        lineHeight = CueTypography.captionLine,
-                        fontWeight = CueTypography.emphasisWeight,
-                        color = CueColors.InkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
     }
 
     if (guide.started && guide.visible) {

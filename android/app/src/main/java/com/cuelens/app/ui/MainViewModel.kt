@@ -1279,6 +1279,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application), C
         _isInstallingDemo.value = true
         viewModelScope.launch {
             try {
+                if (withContext(Dispatchers.IO) { DemoProjectInstaller.isAutomaticDemoDisabled(getApplication()) }) {
+                    return@launch
+                }
                 // Room 的首次发射可能晚于首页。已有工程时不显示短暂的首次准备提示。
                 val existing = withContext(Dispatchers.IO) { repository.getAllProjectsOnce() }
                 if (existing.any { !it.isDemoData }) return@launch
@@ -1292,7 +1295,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application), C
                 // 在最后一次挂起之后复核导航，不能抢走正在拍摄或刚创建的工程。
                 if (canPresentFirstDemo(
                         projectId, _activeProjectId.value, _currentTab.value == CueTab.PROJECTS,
-                        hasUsers, demoQuickStartStore.skipAutomaticGuide
+                        hasUsers, demoQuickStartStore.skipAutomaticGuide || _isWipingData.value
                     )
                 ) {
                     _activeProjectId.value = projectId
@@ -2971,38 +2974,53 @@ class MainViewModel(application: Application) : AndroidViewModel(application), C
         }
     }
 
-    fun importVideosFromGallery(uris: List<Uri>, navigateToEdit: Boolean = false) {
-        if (uris.isEmpty()) return
+    fun importVideosFromGallery(
+        uris: List<Uri>,
+        navigateToEdit: Boolean = false,
+        expectedProjectId: Long? = null
+    ) {
+        if (uris.isEmpty() || _isImporting.value || _isWipingData.value) return
+        if (expectedProjectId != null && (
+                _activeProjectId.value != expectedProjectId || _exportStatus.value is ExportStatus.Running
+            )
+        ) {
+            _feedbackMessage.value = "当前项目已变更或正在导出，请重新选择导入素材。"
+            return
+        }
+        val selectedProjectId = _activeProjectId.value
+        _isImporting.value = true
         viewModelScope.launch {
-            _isImporting.value = true
-            var targetId = _activeProjectId.value
-            if (targetId == null) {
-                targetId = repository.createProject(
-                    title = "相册导入随拍",
-                    template = SceneTemplate.CUSTOM,
-                    customIntent = "将已有视频素材梳理为个人叙事短片"
-                )
-                _activeProjectId.value = targetId
-            }
-            var lastId: Long? = null
-            uris.forEach { uri ->
-                val cid = repository.importExternalMedia(targetId, uri)
-                if (cid != null) {
-                    lastId = cid
-                    val imported = repository.getClipsForProject(targetId).firstOrNull { it.id == cid }
-                    if (imported != null) {
-                        enrichClipInBackground(targetId, cid, imported.filePath, imported.durationMs, imported.voiceNote)
+            try {
+                var targetId = selectedProjectId
+                if (targetId == null) {
+                    targetId = repository.createProject(
+                        title = "相册导入随拍",
+                        template = SceneTemplate.CUSTOM,
+                        customIntent = "将已有视频素材梳理为个人叙事短片"
+                    )
+                    _activeProjectId.value = targetId
+                }
+                var lastId: Long? = null
+                uris.forEach { uri ->
+                    val cid = repository.importExternalMedia(targetId, uri)
+                    if (cid != null) {
+                        lastId = cid
+                        val imported = repository.getClipsForProject(targetId).firstOrNull { it.id == cid }
+                        if (imported != null) {
+                            enrichClipInBackground(targetId, cid, imported.filePath, imported.durationMs, imported.voiceNote)
+                        }
                     }
                 }
-            }
-            if (lastId != null) {
-                _lastCapturedClipId.value = lastId
-                _selectedPreviewClipId.value = lastId
-                if (navigateToEdit) {
-                    _currentTab.value = CueTab.EDIT
+                if (lastId != null && _activeProjectId.value == targetId) {
+                    _lastCapturedClipId.value = lastId
+                    _selectedPreviewClipId.value = lastId
+                    if (navigateToEdit) {
+                        _currentTab.value = CueTab.EDIT
+                    }
                 }
+            } finally {
+                _isImporting.value = false
             }
-            _isImporting.value = false
         }
     }
 

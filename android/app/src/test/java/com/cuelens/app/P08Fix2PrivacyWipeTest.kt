@@ -169,6 +169,19 @@ class P08Fix2PrivacyWipeTest {
     }
 
     @Test
+    fun wipeDisablesAutomaticDemoWithoutBlockingManualInstall() {
+        val installer = source("cloud/DemoProjectInstaller.kt")
+        val automatic = installer.substringAfter("suspend fun ensureFirstLaunchDemo")
+            .substringBefore("suspend fun install(")
+        val manual = installer.substringAfter("suspend fun install(").substringBefore("suspend fun reset(")
+        assertTrue(automatic.contains("if (isAutomaticDemoDisabled(context)) return@withLock null"))
+        assertFalse(manual.contains("isAutomaticDemoDisabled"))
+        assertTrue(installer.contains("context.noBackupFilesDir"))
+        assertTrue(source("data/LocalDataWiper.kt").contains("DemoProjectInstaller.withLocalDataWipe(app)"))
+        assertTrue(source("ui/MainViewModelPrivacyAndFeedback.kt").contains("_demoQuickStart.value = DemoQuickStartState()"))
+    }
+
+    @Test
     fun wipeResetsInMemoryStateAndRefreshesWidgetSnapshot() {
         val privacy = source("ui/MainViewModelPrivacyAndFeedback.kt")
         assertTrue(

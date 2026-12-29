@@ -642,6 +642,8 @@ internal fun ExportResultCard(
                 when (phase) {
                     ExportPhase.SAVED -> ResultNote("已导出并保存至系统相册（Movies/CueLens）")
                     ExportPhase.GALLERY_FAILED -> {
+                        CuePrimaryButton("重试保存到相册", onRetryGallerySave, Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(8.dp))
                         ResultNote("本地成片已导出，但写入系统相册失败；本地成片已通过校验，可播放 / 分享，相册中没有本次条目。可重试保存，无需重新合成。")
                         ResultNote(exportStatus.galleryError.orEmpty(), warning = true)
                     }
@@ -652,9 +654,6 @@ internal fun ExportResultCard(
                     else -> ResultNote("本地成片已生成，可播放或分享；尚未确认保存到系统相册。")
                 }
                 if (phase == ExportPhase.GALLERY_FAILED || phase == ExportPhase.RETRYING) {
-                    Spacer(Modifier.height(8.dp))
-                    CuePrimaryButton("重试保存到相册", onRetryGallerySave, Modifier.fillMaxWidth(),
-                        enabled = !exportStatus.galleryRetryInFlight, loading = exportStatus.galleryRetryInFlight)
                     CueTextAction("返回编辑", onClick = onReturnToEdit, modifier = Modifier.fillMaxWidth())
                 }
                 Spacer(Modifier.height(6.dp))
@@ -681,10 +680,11 @@ internal fun ExportResultCard(
                 }
             }
             is ExportStatus.Failed -> {
+                CuePrimaryButton("重试导出", onRetryExport, Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
                 ResultNote("合成未完成：本次没有生成新成片，也没有写入系统相册；工程与上次成功成片已保留。")
                 ResultNote(exportStatus.message, warning = true)
-                Spacer(Modifier.height(8.dp))
-                ExportActionPair("重试导出", onRetryExport, "返回编辑", onReturnToEdit)
+                CueTextAction("返回编辑", onClick = onReturnToEdit, modifier = Modifier.fillMaxWidth())
                 lastExportPath?.takeIf { it.isNotBlank() }?.let { prev ->
                     CueTextAction("上次成功成片仍保留 · 播放", onClick = { onOpenMedia(prev, false) },
                         modifier = Modifier.fillMaxWidth())

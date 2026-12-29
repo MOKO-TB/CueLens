@@ -43,6 +43,7 @@ import com.cuelens.app.audio.VoiceCueManager
 import com.cuelens.app.audio.WordTranscriptEngine
 import com.cuelens.app.cloud.CreativeScriptGenerator
 import com.cuelens.app.cloud.DemoProjectInstaller
+import com.cuelens.app.cloud.DemoQuickStartState
 import com.cuelens.app.cloud.GalleryMediaPublisher
 import com.cuelens.app.cloud.LiveDirectorVlmClient
 import com.cuelens.app.cloud.LocalTimelineExporter
@@ -577,6 +578,8 @@ internal fun MainViewModel.wipeAllLocalDataImpl() {
             _isWipingData.value = true
             try {
                 val result: LocalDataWipeResult = LocalDataWiper.wipeAll(getApplication())
+                _demoQuickStart.value = DemoQuickStartState()
+                _demoQuickStartNotice.value = null
                 // 内存态复位：配置（Key 已清空）、反馈面板、校准存储、当前项目与剪辑会话
                 _vlmConfig.value = repository.loadVlmConfig()
                 synchronized(feedbackPreferences) { feedbackPreferences.clear() }

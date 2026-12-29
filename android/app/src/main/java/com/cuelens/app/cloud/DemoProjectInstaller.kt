@@ -38,6 +38,20 @@ object DemoProjectInstaller {
     private const val BITRATE = 1_200_000
     private val installMutex = Mutex()
 
+    private fun automaticDemoBlockFile(context: Context) =
+        File(context.noBackupFilesDir, "demo_auto_start_disabled")
+
+    internal fun isAutomaticDemoDisabled(context: Context): Boolean =
+        automaticDemoBlockFile(context).isFile
+
+    internal suspend fun <T> withLocalDataWipe(context: Context, wipe: () -> T): T =
+        installMutex.withLock {
+            // 清除前记住用户选择。此空文件不含工程数据，系统清除应用存储时会一起删除。
+            val marker = automaticDemoBlockFile(context)
+            check(marker.isFile || marker.createNewFile()) { "无法禁用自动生成演示工程" }
+            wipe()
+        }
+
     private val SCENE_LABELS = listOf(
         "窗边自习区全景",
         "推门入座转场",
@@ -77,6 +91,7 @@ object DemoProjectInstaller {
      * - 已有用户真实工程 → 不自动安装。
      */
     suspend fun ensureFirstLaunchDemo(context: Context): Long? = installMutex.withLock {
+        if (isAutomaticDemoDisabled(context)) return@withLock null
         val dao = CueDatabase.getInstance(context).cueDao()
         val projects = dao.getAllProjectsOnce()
         projects.firstOrNull { DemoProjectFactory.isCurrentDemoProject(it) }?.let { return@withLock it.id }

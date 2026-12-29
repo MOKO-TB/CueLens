@@ -415,6 +415,35 @@ fun SemanticAlbumScreen(
         }
 
         if (!unifiedMode) {
+        if (filtered.isEmpty()) {
+            item(span = { GridItemSpan(colCount) }) {
+                val noProjectMedia = view == AlbumView.PROJECT && allClips.none { it.projectId == activeProjectId }
+                StudioCard(cornerRadius = CueDimens.radiusXl, contentPadding = 16.dp) {
+                    Text(when {
+                        allClips.isEmpty() -> "相册还没有素材"
+                        noProjectMedia -> if (activeProjectId == null) "未选择项目" else "当前项目还没有素材"
+                        else -> "没有符合条件的素材"
+                    }, fontWeight = FontWeight.Bold, color = CueColors.InkPrimary)
+                    Text(when {
+                        allClips.isEmpty() -> "拍摄或导入照片和视频后，在这里查看。"
+                        noProjectMedia -> "可查看其他项目的素材，或从设备导入。"
+                        else -> "清除搜索词和筛选后，可在当前范围内查看素材。"
+                    }, fontSize = 13.sp, lineHeight = 19.sp, color = CueColors.InkSecondary)
+                    CueSecondaryButton(text = when {
+                        allClips.isEmpty() -> "导入素材"
+                        noProjectMedia -> "查看全部素材"
+                        else -> "清除搜索与筛选"
+                    }, onClick = {
+                        when {
+                            allClips.isEmpty() -> launchSafeGalleryImport()
+                            noProjectMedia -> { resetSearch(); view = AlbumView.ALL }
+                            else -> resetSearch()
+                        }
+                    }, modifier = Modifier.fillMaxWidth())
+                }
+            }
+        }
+
         if (similarAnchorClip != null) {
             item(span = { GridItemSpan(colCount) }) {
                 StudioPill(
@@ -524,34 +553,7 @@ fun SemanticAlbumScreen(
 
         }
 
-        if (filtered.isEmpty()) {
-            item(span = { GridItemSpan(colCount) }) {
-                val noProjectMedia = view == AlbumView.PROJECT && allClips.none { it.projectId == activeProjectId }
-                StudioCard(cornerRadius = CueDimens.radiusXl, contentPadding = 16.dp) {
-                    Text(when {
-                        allClips.isEmpty() -> "相册还没有素材"
-                        noProjectMedia -> if (activeProjectId == null) "未选择项目" else "当前项目还没有素材"
-                        else -> "没有符合条件的素材"
-                    }, fontWeight = FontWeight.Bold, color = CueColors.InkPrimary)
-                    Text(when {
-                        allClips.isEmpty() -> "拍摄或导入照片和视频后，在这里查看。"
-                        noProjectMedia -> "可查看其他项目的素材，或从设备导入。"
-                        else -> "试试其他关键词，或清除当前筛选。"
-                    }, fontSize = 13.sp, lineHeight = 19.sp, color = CueColors.InkSecondary)
-                    CueTextAction(when {
-                        allClips.isEmpty() -> "导入素材"
-                        noProjectMedia -> "查看全部素材"
-                        else -> "清除搜索与筛选"
-                    }, onClick = {
-                        when {
-                            allClips.isEmpty() -> launchSafeGalleryImport()
-                            noProjectMedia -> { resetSearch(); view = AlbumView.ALL }
-                            else -> resetSearch()
-                        }
-                    })
-                }
-            }
-        } else {
+        if (filtered.isNotEmpty()) {
             items(filtered, key = { it.id }) { clip ->
                 val shot = ShotType.fromNameSafe(clip.userShotType ?: clip.shotType)
                 val visualTags = EdgeVisualSemanticEngine.normalizedVisualTags(clip.visualTags)
